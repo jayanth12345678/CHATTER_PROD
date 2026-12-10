@@ -1,0 +1,148 @@
+import type {
+  Acceptance,
+  LegalBundle,
+  LegalDocument,
+  PublicStats,
+  SessionCreateInput,
+  SessionMe,
+} from "./types";
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly retryable: boolean;
+  readonly retryAfterMs?: number;
+  readonly details?: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    status: number,
+    code: string,
+    retryable = false,
+    retryAfterMs?: number,
+    details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.retryable = retryable;
+    this.retryAfterMs = retryAfterMs;
+    this.details = details;
+  }
+}
+
+interface ErrorBody {
+  error?: {
+    code?: string;
+    message?: string;
+    retryable?: boolean;
+    retry_after_ms?: number;
+    details?: Record<string, unknown>;
+  };
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...(init.headers ?? {}),
+      },
+    });
+  } catch {
+    throw new ApiError(
+      "Chatter could not be reached. Check your connection and try again.",
+      0,
+      "NETWORK_ERROR",
+      true,
+    );
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await response.text();
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
+
+  if (!response.ok) {
+    const error = (body as ErrorBody | null)?.error;
+    throw new ApiError(
+      error?.message ?? "Something went wrong. Try again in a moment.",
+      response.status,
+      error?.code ?? "HTTP_ERROR",
+      error?.retryable ?? response.status >= 500,
+      error?.retry_after_ms,
+      error?.details,
+    );
+  }
+
+  return body as T;
+}
+
+export const api = {
+  legal(): Promise<LegalBundle> {
+    return request<LegalBundle>("/v1/legal");
+  },
+
+  legalDocument(slug: string): Promise<LegalDocument> {
+    return request<LegalDocument>(`/v1/legal/${encodeURIComponent(slug)}`);
+  },
+
+  me(): Promise<SessionMe> {
+    return request<SessionMe>("/v1/sessions/me");
+  },
+
+  createSession(input: SessionCreateInput): Promise<SessionMe> {
+    return request<SessionMe>("/v1/sessions", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  acceptPolicies(accepted: Acceptance[]): Promise<SessionMe> {
+    return request<SessionMe>("/v1/sessions/consent", {
+      method: "POST",
+      body: JSON.stringify({ accepted }),
+    });
+  },
+
+  rename(displayName: string): Promise<SessionMe> {
+    return request<SessionMe>("/v1/sessions/me", {
+      method: "PATCH",
+      body: JSON.stringify({ display_name: displayName }),
+    });
+  },
+
+  logout(): Promise<void> {
+    return request<void>("/v1/sessions/me", { method: "DELETE" });
+  },
+
+  stats(): Promise<PublicStats> {
+    return request<PublicStats>("/v1/presence/summary");
+  },
+};
+
+export function isUnauthorized(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
+export function messageFor(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error) return error.message;
+  return "Something went wrong. Try again.";
+}

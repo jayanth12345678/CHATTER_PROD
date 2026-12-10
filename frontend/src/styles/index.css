@@ -1,0 +1,13 @@
+/* ==========================================================================
+   Chatter stylesheet entry point
+   Order matters: tokens define the palette, base consumes it, then each
+   surface layers its own layout on top.
+   ========================================================================== */
+
+@import "./tokens.css";
+@import "./base.css";
+@import "./landing.css";
+@import "./onboarding.css";
+@import "./chat.css";
+@import "./legal.css";
+@import "./seasonal.css";

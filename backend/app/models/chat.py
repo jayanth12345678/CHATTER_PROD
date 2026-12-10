@@ -1,0 +1,144 @@
+"""Durable matches, messages, reports and blocks."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Identity,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.security import now_utc
+from app.db.base import Base, CreatedAtMixin, UUIDPrimaryKeyMixin
+from app.models.enums import MatchStatus, ReportStatus
+
+
+def _match_status_enum() -> Enum:
+    return Enum(
+        MatchStatus,
+        native_enum=False,
+        length=16,
+        values_callable=lambda members: [member.value for member in members],
+        validate_strings=True,
+    )
+
+
+def _report_status_enum() -> Enum:
+    return Enum(
+        ReportStatus,
+        native_enum=False,
+        length=16,
+        values_callable=lambda members: [member.value for member in members],
+        validate_strings=True,
+    )
+
+
+class Match(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "matches"
+    __table_args__ = (
+        CheckConstraint("session_a_id <> session_b_id", name="different_sessions"),
+        Index("ix_matches_session_a_status", "session_a_id", "status"),
+        Index("ix_matches_session_b_status", "session_b_id", "status"),
+        Index("ix_matches_status_last_activity", "status", "last_activity_at"),
+    )
+
+    session_a_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    session_b_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[MatchStatus] = mapped_column(
+        _match_status_enum(), default=MatchStatus.ACTIVE, nullable=False
+    )
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    last_activity_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_by_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sessions.id", ondelete="SET NULL")
+    )
+    end_reason: Mapped[str | None] = mapped_column(String(32))
+
+
+class Message(Base):
+    """`seq` is a global monotonic id; per-match ordering follows it exactly."""
+
+    __tablename__ = "messages"
+    __table_args__ = (
+        UniqueConstraint("match_id", "client_msg_id", name="uq_messages_match_client"),
+        Index("ix_messages_match_id_seq", "match_id", "seq"),
+    )
+
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    match_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("matches.id", ondelete="CASCADE"), nullable=False
+    )
+    sender_session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    client_msg_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_utc, nullable=False
+    )
+
+
+class Report(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+    """Reports outlive the anonymous sessions they mention, for human review."""
+
+    __tablename__ = "reports"
+    __table_args__ = (
+        Index("ix_reports_status_created_at", "status", "created_at"),
+        Index("ix_reports_reported_session_id", "reported_session_id"),
+    )
+
+    match_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("matches.id", ondelete="SET NULL")
+    )
+    reporter_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sessions.id", ondelete="SET NULL")
+    )
+    reported_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sessions.id", ondelete="SET NULL")
+    )
+    category: Mapped[str] = mapped_column(String(24), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    blocked_partner: Mapped[bool] = mapped_column(default=False, nullable=False)
+    status: Mapped[ReportStatus] = mapped_column(
+        _report_status_enum(), default=ReportStatus.OPEN, nullable=False
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Block(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+    """Best-effort future-pairing prevention between two anonymous sessions."""
+
+    __tablename__ = "blocks"
+    __table_args__ = (
+        UniqueConstraint(
+            "blocker_session_id", "blocked_session_id", name="uq_blocks_pair"
+        ),
+        Index("ix_blocks_blocked_session_id", "blocked_session_id"),
+    )
+
+    blocker_session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    blocked_session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )

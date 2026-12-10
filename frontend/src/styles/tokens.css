@@ -1,0 +1,144 @@
+/* ==========================================================================
+   Chatter design tokens
+   One palette per theme, one set of semantic names everywhere else.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  --font-display: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-sans: "DM Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+
+  /* Paper + ink */
+  --bg: #f6f1e6;
+  --bg-deep: #efe7d6;
+  --surface: #fffdf7;
+  --surface-soft: #f0e9da;
+  --ink: #17160f;
+  --ink-soft: #46433a;
+  --ink-mute: #797468;
+  --line: rgba(23, 22, 15, 0.16);
+  --line-strong: #17160f;
+
+  /* Sticker colours */
+  --accent: #ffd84d;
+  --accent-deep: #f2bf1f;
+  --on-accent: #17160f;
+  --coral: #ff9a73;
+  --mint: #b9efd0;
+  --lilac: #cfc0ff;
+  --sky: #bfe5ff;
+  --rose: #ffc4d6;
+
+  /* Meaning */
+  --danger: #c53a31;
+  --success: #1f7a4d;
+  --warning: #a86b00;
+  --focus: #2d63ff;
+
+  /* Depth */
+  --shadow-hard: 4px 4px 0 var(--line-strong);
+  --shadow-hard-sm: 3px 3px 0 var(--line-strong);
+  --shadow-card: 0 1px 0 rgba(23, 22, 15, 0.04),
+    0 30px 70px -54px rgba(23, 22, 15, 0.58);
+  --shadow-float: 0 26px 55px -32px rgba(23, 22, 15, 0.5);
+  --shadow-menu: 0 18px 40px -20px rgba(23, 22, 15, 0.45);
+
+  /* Shape + rhythm */
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 26px;
+  --radius-xl: 36px;
+  --radius-pill: 999px;
+  --header-h: 74px;
+  --container: 1180px;
+  --gutter: clamp(18px, 4vw, 40px);
+
+  /* Motion */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --fast: 160ms;
+  --normal: 280ms;
+
+  /* Theme texture */
+  --selection: #ffd84d;
+  --blob-a: rgba(255, 216, 77, 0.3);
+  --blob-b: rgba(185, 239, 208, 0.28);
+  --blob-c: rgba(207, 192, 255, 0.25);
+  --grain-opacity: 0.03;
+}
+
+:root[data-theme="christmas"] {
+  color-scheme: light;
+
+  --bg: #f3f0e3;
+  --bg-deep: #e9e4d3;
+  --surface: #fffdf4;
+  --surface-soft: #e9e3d1;
+  --ink: #17261c;
+  --ink-soft: #3d4a40;
+  --ink-mute: #68736b;
+  --line: rgba(23, 38, 28, 0.18);
+  --line-strong: #17261c;
+
+  --accent: #1e5c3e;
+  --accent-deep: #174b32;
+  --on-accent: #fffaf0;
+  --coral: #e9554b;
+  --mint: #b8dfc4;
+  --lilac: #d9c9b5;
+  --sky: #dbe7dc;
+  --rose: #efc9c1;
+
+  --danger: #b3272d;
+  --success: #1e5c3e;
+  --warning: #8f5a00;
+  --focus: #2d63ff;
+
+  --selection: #e7c9a2;
+  --blob-a: rgba(233, 85, 75, 0.13);
+  --blob-b: rgba(30, 92, 62, 0.16);
+  --blob-c: rgba(217, 201, 181, 0.26);
+}
+
+:root[data-theme="midnight"] {
+  color-scheme: dark;
+
+  --bg: #11131b;
+  --bg-deep: #0b0d13;
+  --surface: #191c26;
+  --surface-soft: #232735;
+  --ink: #f2ede1;
+  --ink-soft: #c5bfb1;
+  --ink-mute: #908a7c;
+  --line: rgba(242, 237, 225, 0.16);
+  --line-strong: #f2ede1;
+
+  --accent: #ffd84d;
+  --accent-deep: #f2bf1f;
+  --on-accent: #16150f;
+  --coral: #ff9a73;
+  --mint: #9fe3bd;
+  --lilac: #cbbaff;
+  --sky: #a8dcff;
+  --rose: #ffb8d0;
+
+  --danger: #ff7a70;
+  --success: #6fd6a0;
+  --warning: #ffc35e;
+  --focus: #9db4ff;
+
+  --shadow-hard: 4px 4px 0 rgba(0, 0, 0, 0.65);
+  --shadow-hard-sm: 3px 3px 0 rgba(0, 0, 0, 0.65);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03),
+    0 34px 80px -50px rgba(0, 0, 0, 0.9);
+  --shadow-float: 0 30px 60px -32px rgba(0, 0, 0, 0.8);
+  --shadow-menu: 0 18px 44px -18px rgba(0, 0, 0, 0.8);
+
+  --selection: #ffd84d;
+  --blob-a: rgba(255, 216, 77, 0.08);
+  --blob-b: rgba(159, 227, 189, 0.07);
+  --blob-c: rgba(203, 186, 255, 0.08);
+  --grain-opacity: 0.045;
+}

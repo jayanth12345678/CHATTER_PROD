@@ -1,0 +1,62 @@
+name: chatter2
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-chatter}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chatter_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-chatter2}
+    ports:
+      - "5434:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-chatter} -d ${POSTGRES_DB:-chatter2}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: production
+      APP_BASE_URL: http://localhost:8002
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chatter}:${POSTGRES_PASSWORD:-chatter_dev_password}@postgres:5432/${POSTGRES_DB:-chatter2}
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: http://localhost:8002
+      WS_ALLOWED_ORIGINS: http://localhost:8002
+      SESSION_COOKIE_SECURE: "false"
+      FRONTEND_DIST_DIR: /app/static
+    ports:
+      - "8002:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health/live')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  pgdata:

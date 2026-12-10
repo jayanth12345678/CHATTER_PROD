@@ -1,0 +1,199 @@
+"""SQL for matches, messages, reports and blocks."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.security import now_utc
+from app.models.chat import Block, Match, Message, Report
+from app.models.enums import MatchStatus, ReportStatus
+
+
+class MatchRepository:
+    def __init__(self, db: AsyncSession) -> None:
+        self._db = db
+
+    async def create(
+        self,
+        session_a_id: uuid.UUID,
+        session_b_id: uuid.UUID,
+    ) -> Match:
+        row = Match(
+            session_a_id=session_a_id,
+            session_b_id=session_b_id,
+            status=MatchStatus.ACTIVE,
+            started_at=now_utc(),
+            last_activity_at=now_utc(),
+        )
+        self._db.add(row)
+        await self._db.flush()
+        return row
+
+    async def get(self, match_id: uuid.UUID) -> Match | None:
+        return await self._db.get(Match, match_id)
+
+    async def get_active_for(self, session_id: uuid.UUID) -> Match | None:
+        result = await self._db.execute(
+            select(Match)
+            .where(
+                Match.status == MatchStatus.ACTIVE,
+                (Match.session_a_id == session_id) | (Match.session_b_id == session_id),
+            )
+            .order_by(Match.started_at.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def end(
+        self,
+        match: Match,
+        *,
+        ended_by_session_id: uuid.UUID | None,
+        reason: str,
+    ) -> bool:
+        if match.status == MatchStatus.ENDED:
+            return False
+        match.status = MatchStatus.ENDED
+        match.ended_at = now_utc()
+        match.ended_by_session_id = ended_by_session_id
+        match.end_reason = reason
+        await self._db.flush()
+        return True
+
+    async def touch(self, match: Match) -> None:
+        match.last_activity_at = now_utc()
+        await self._db.flush()
+
+    async def add_message(
+        self,
+        *,
+        match_id: uuid.UUID,
+        sender_session_id: uuid.UUID,
+        client_msg_id: str,
+        body: str,
+    ) -> Message:
+        row = Message(
+            match_id=match_id,
+            sender_session_id=sender_session_id,
+            client_msg_id=client_msg_id,
+            body=body,
+            created_at=now_utc(),
+        )
+        self._db.add(row)
+        await self._db.flush()
+        return row
+
+    async def message_by_client_id(
+        self, match_id: uuid.UUID, client_msg_id: str
+    ) -> Message | None:
+        result = await self._db.execute(
+            select(Message).where(
+                Message.match_id == match_id,
+                Message.client_msg_id == client_msg_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def history(self, match_id: uuid.UUID, limit: int = 50) -> list[Message]:
+        result = await self._db.execute(
+            select(Message)
+            .where(Message.match_id == match_id)
+            .order_by(Message.seq.desc())
+            .limit(limit)
+        )
+        rows = list(result.scalars().all())
+        rows.reverse()
+        return rows
+
+    async def add_report(
+        self,
+        *,
+        match_id: uuid.UUID,
+        reporter_session_id: uuid.UUID,
+        reported_session_id: uuid.UUID,
+        category: str,
+        note: str | None,
+        blocked_partner: bool,
+    ) -> Report:
+        row = Report(
+            match_id=match_id,
+            reporter_session_id=reporter_session_id,
+            reported_session_id=reported_session_id,
+            category=category,
+            note=note,
+            blocked_partner=blocked_partner,
+            status=ReportStatus.OPEN,
+        )
+        self._db.add(row)
+        await self._db.flush()
+        return row
+
+    async def add_block(
+        self,
+        *,
+        blocker_session_id: uuid.UUID,
+        blocked_session_id: uuid.UUID,
+    ) -> None:
+        statement = (
+            pg_insert(Block)
+            .values(
+                id=uuid.uuid4(),
+                blocker_session_id=blocker_session_id,
+                blocked_session_id=blocked_session_id,
+                created_at=now_utc(),
+            )
+            .on_conflict_do_nothing(
+                index_elements=["blocker_session_id", "blocked_session_id"]
+            )
+        )
+        await self._db.execute(statement)
+
+    async def blocked_between(self, first: uuid.UUID, second: uuid.UUID) -> bool:
+        result = await self._db.execute(
+            select(Block.id)
+            .where(
+                (
+                    (Block.blocker_session_id == first)
+                    & (Block.blocked_session_id == second)
+                )
+                | (
+                    (Block.blocker_session_id == second)
+                    & (Block.blocked_session_id == first)
+                )
+            )
+            .limit(1)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def stale_active_matches(
+        self, older_than: datetime, limit: int = 100
+    ) -> list[Match]:
+        result = await self._db.execute(
+            select(Match)
+            .where(
+                Match.status == MatchStatus.ACTIVE,
+                Match.last_activity_at < older_than,
+            )
+            .order_by(Match.last_activity_at.asc())
+            .limit(limit)
+        )
+        return list(result.scalars().all())
+
+    async def count_since(self, since: datetime) -> int:
+        from sqlalchemy import func
+
+        result = await self._db.execute(
+            select(func.count(Match.id)).where(Match.started_at >= since)
+        )
+        return int(result.scalar_one())
+
+    async def commit(self) -> None:
+        await self._db.commit()
+
+    async def rollback(self) -> None:
+        await self._db.rollback()

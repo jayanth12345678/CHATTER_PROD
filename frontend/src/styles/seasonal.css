@@ -1,0 +1,46 @@
+/* ==========================================================================
+   Seasonal details — currently the Christmas snowfall
+   ========================================================================== */
+
+.snowfall {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.snowflake {
+  position: absolute;
+  top: -8vh;
+  color: #fffdf4;
+  line-height: 1;
+  text-shadow: 0 0 3px rgba(23, 38, 28, 0.32);
+  animation-name: snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+:root[data-theme="midnight"] .snowflake {
+  color: #dfe9ff;
+  text-shadow: 0 0 4px rgba(0, 0, 0, 0.5);
+}
+
+@keyframes snow-fall {
+  0% {
+    transform: translate3d(0, -8vh, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(14px, 52vh, 0) rotate(130deg);
+  }
+  100% {
+    transform: translate3d(-10px, 112vh, 0) rotate(260deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snowfall {
+    display: none;
+  }
+}

@@ -1,0 +1,161 @@
+# Chatter realtime protocol — v1.0
+
+> **This document is the source of truth.** Change it before changing
+> `backend/app/realtime/envelope.py`. The server and browser client are both
+> written against this contract.
+
+## 1. Transport and identity
+
+| Item | Value |
+|---|---|
+| Endpoint (local) | `ws://localhost:8002/ws` |
+| Endpoint (production) | `wss://<host>/ws` through the reverse proxy |
+| Identity | `HttpOnly` cookie `chatter_session`, set by `POST /v1/sessions` |
+| Token in URL | Never. A socket is authenticated by the cookie only. |
+| Sockets per session | One. A newer socket replaces the old one (close `4005`). |
+| Origin | Browser `Origin` must be in `WS_ALLOWED_ORIGINS` (CSWSH protection). Non-browser clients may omit it. |
+| Frame size | 16 KiB maximum (`--ws-max-size 16384`), enforced again in the app. |
+| Idle timeout | The client sends `ping` every 20 s. No frame for 65 s closes the socket with `4001`. |
+| Reconnect | The browser retries with jittered exponential backoff. The session cookie survives, so the match can be resumed. |
+
+The socket is stateful but the **match is durable in PostgreSQL**. A reconnect
+receives the active match and its recent messages again; nothing is lost because
+one browser tab went to sleep.
+
+## 2. Envelope
+
+Every frame, in both directions:
+
+```json
+{ "type": "chat.message", "seq": 42, "payload": { "body": "hey" } }
+```
+
+| Field | Rules |
+|---|---|
+| `type` | One of the names in this document. Unknown types get `error/UNKNOWN_EVENT`. |
+| `seq` | Client counter or server counter, starting at 1. Never compare the two. |
+| `payload` | Always an object. Extra unknown keys are ignored by clients; required keys are validated by the server. |
+
+Rules:
+
+1. Request/response events are acknowledged with
+   `{"type":"ack","seq":<client seq>,"payload":{"for":"<event>","accepted":true}}`.
+   An ack is the one frame whose envelope `seq` echoes the **client's** seq, so
+   the browser can match it to the request without a second id field.
+2. All other server events use a separate monotonic counter per connection.
+3. `client_msg_id` (UUID v4, generated in the browser) is the idempotency key for
+   `chat.message`. A retried message is stored once and broadcast once.
+4. Invalid frames never crash the loop. The server sends `error` and keeps the
+   socket open, up to 10 malformed frames, then closes `4006`.
+5. A new connection must send `hello` within 15 s. Any other first frame closes
+   `4006`.
+
+## 3. Client → server events
+
+| Event | Payload | Ack | Notes |
+|---|---|---|---|
+| `hello` | `{"client_version":"1.0"}` | no | Must be first. Server replies `hello.ack`. |
+| `ping` | `{}` | no | Every 20 s; refreshes presence. Server replies `pong`. |
+| `queue.join` | `{}` | yes | Joins the global 18+ pool. Ends nothing implicitly. |
+| `queue.leave` | `{}` | yes | Leaves the queue if waiting. |
+| `chat.message` | `{"client_msg_id":"uuid", "body":"text"}` | yes | `body` 1–800 characters after trimming. Plain text only. |
+| `chat.typing` | `{"is_typing":true}` | no | Client throttles to one frame per 2 s. Ephemeral. |
+| `chat.end` | `{"reason":"leave"\|"skip"}` | yes | Ends the match for both people; the socket stays open. |
+| `chat.report` | `{"category":"...", "note":"...", "block":true\|false}` | yes | Ends the match, saves a moderation report, optionally blocks. |
+| `chat.block` | `{}` | yes | Ends the match and blocks the partner from future pairing. |
+
+### Report categories
+
+`harassment`, `hate`, `sexual`, `spam`, `scam`, `self_harm`, `other`.
+`note` is optional, maximum 500 characters.
+
+## 4. Server → client events
+
+| Event | Payload | Notes |
+|---|---|---|
+| `hello.ack` | `{server_time, session:{display_name}, consent_current, active_match?}` | Sent after a valid `hello`. `active_match` is a snapshot when a match survived a disconnect. |
+| `match.resumed` | `{match_id, partner:{display_name, online}, started_at, messages:[...]}` | Sent right after `hello.ack` when the session had an active match. Messages are the last 50, oldest first. |
+| `pong` | `{server_time}` | Reply to `ping`. |
+| `ack` | `{for, accepted, server_ts}` | Echo of the client seq. |
+| `queue.joined` | `{position, queued_at, online_count}` | Sent in reply to `queue.join` when no partner was found yet. |
+| `queue.left` | `{}` | Confirms `queue.leave`. |
+| `queue.matched` | `{match_id, partner:{display_name, online}, started_at, messages:[...]}` | Both people receive this. `messages` is usually empty. |
+| `chat.message` | `{message_id, client_msg_id, sender, body, ts, seq}` | `sender` is `"you"` or `"stranger"`, resolved per connection. Echoed to both. `client_msg_id` lets the sender reconcile optimistic UI. |
+| `chat.typing` | `{is_typing}` | Sent to both; clients ignore their own. |
+| `chat.ended` | `{reason, by, ended_at}` | `reason`: `left`, `partner_lost`, `reported`, `blocked`, `timeout`, `shutdown`. `by`: `you`, `stranger`, or `system`. |
+| `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
+| `error` | `{code, message, retryable, for_seq?, retry_after_ms?}` | Never closes unless documented. |
+| `session.replaced` | `{replaced_by, connection_id}` | Internal pub/sub event. The stale socket closes `4005`. New sockets ignore it. |
+
+### `chat.message` ordering
+
+`seq` in the payload is the per-match message sequence assigned by PostgreSQL.
+Clients sort by `seq`, not by arrival time. Optimistic messages without a `seq`
+render immediately and are replaced when the server echo arrives.
+
+## 5. Error codes
+
+| Code | Retryable | Meaning |
+|---|---|---|
+| `VALIDATION_ERROR` | no | Frame shape or field is invalid. |
+| `UNKNOWN_EVENT` | no | Type is not in this document. |
+| `NOT_AUTHENTICATED` | no | Session cookie is missing, ended or expired. |
+| `CONSENT_REQUIRED` | no | A current legal document has not been accepted. Call `POST /v1/sessions/consent`, then retry. |
+| `RATE_LIMITED` | yes | Too many events. `retry_after_ms` is present. |
+| `ALREADY_MATCHED` | no | You are already in a match; the server sends `match.resumed` instead. |
+| `NOT_IN_QUEUE` | no | `queue.leave` when not queued. |
+| `NOT_IN_MATCH` | no | Chat action without an active match. |
+| `MATCH_ENDED` | no | The match was already ended. |
+| `NO_MATCH` | no | Reconnect race: the match is gone. |
+| `FORBIDDEN` | no | Not a participant in that match. |
+| `INTERNAL` | yes | Unexpected server error. |
+| `SERVICE_UNAVAILABLE` | yes | Redis or the database is unavailable. |
+
+## 6. Close codes
+
+| Code | Meaning |
+|---|---|
+| `4001` | Idle timeout. Reconnect and send `hello`. |
+| `4002` | Session missing/ended/expired, or origin rejected. Create a new session. |
+| `4003` | Rate limited; reconnect later with backoff. |
+| `4004` | Server shutting down; reconnect with backoff. |
+| `4005` | This session was replaced by another socket. Do not auto-reconnect. |
+| `4006` | Protocol violation (bad first frame, too many invalid frames). |
+| `1013` | Service unavailable (Redis/database). Retry with backoff. |
+
+## 7. Matching flow
+
+```text
+Browser A                     Server                       Browser B
+   |--- queue.join -------------->|                              |
+   |<-- ack ---------------------|                              |
+   |<-- queue.joined ------------|                              |
+   |                             |<------------ queue.join -----|
+   |                             |--- queue.matched ----------->|
+   |<-- queue.matched -----------|                              |
+   |--- chat.message ----------->|-- persist ------------------>|
+   |<-- chat.message ------------|<----------- chat.message ----|
+   |--- chat.end --------------->|-- end match ---------------->|
+   |<-- chat.ended --------------|-- chat.ended --------------->|
+```
+
+1. A queued browser waits in a Redis sorted set scored by join time. The oldest
+   waiter is matched first.
+2. A match is a PostgreSQL row with two distinct sessions and status `active`.
+   Redis only carries the transient queue and the "which match is this session
+   in" pointer.
+3. Either person can end it. The match status is durable; the partner sees the
+   reason even if they were briefly offline.
+4. If a socket drops, the partner receives `presence.update {online:false}`.
+   The match survives for `MATCH_DISCONNECT_GRACE_SECONDS` (default 25 s).
+   Reconnect inside the grace window and the match resumes with history.
+   After the grace window the match ends with `partner_lost`.
+
+## 8. Deliberate limitations
+
+- Typing is ephemeral and never stored.
+- Messages are text only; no photos, files or links previews in v1.
+- Presence is best-effort (Redis TTL). "Online" means "a socket heartbeat was
+  seen recently", not a promise of attention.
+- A Redis restart empties the queue. Durable match and message history stay in
+  PostgreSQL, so a restarted queue never corrupts an active conversation.
