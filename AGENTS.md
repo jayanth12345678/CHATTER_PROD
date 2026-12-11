@@ -39,6 +39,7 @@ No Tailwind in this tree; it uses a hand-written token/CSS system.
 ```powershell
 # backend
 cd backend
+..\venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 ..\venv\Scripts\python.exe -m ruff check app tests
 ..\venv\Scripts\python.exe -m pytest tests\test_icebreaker_service.py -q
 ..\venv\Scripts\python.exe -m pytest -q          # needs Postgres:5434 + Redis:6380
@@ -83,7 +84,7 @@ docs/             PROTOCOL.md, STATUS.md
 Done: consent/legal, anonymous session, realtime chat, matchmaking, presence, reconnect,
 reports/blocks, themes, onboarding, Conversation Deck icebreakers.
 
-Next: CI (full suite is green), then vibe/interest onboarding, matching compatibility,
+Next: vibe/interest onboarding, matching compatibility,
 gender preference + safe lane, positive stamps/Spark, connections/streaks, games, Echoes.
 
 See `../blueprint/10-roadmap.md` for phases and `../blueprint/11-cost-tiers.md` for what may

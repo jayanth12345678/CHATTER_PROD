@@ -50,8 +50,11 @@ Open `http://localhost:8002`.
 
 ## Verify
 
+CI runs these on every push (`.github/workflows/ci.yml`). Local setup:
+
 ```powershell
 cd backend
+..\venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 ..\venv\Scripts\python.exe -m ruff check app tests
 ..\venv\Scripts\python.exe -m pytest -q
 

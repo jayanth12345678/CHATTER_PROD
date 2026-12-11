@@ -27,7 +27,8 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Echoes wall | ⬜ | text + human review first |
 | Photos / voice / video | ⬜ | deferred; needs moderation + cost tier |
 | Payments / Pro | ⬜ | deferred until retention proof |
-| CI / mypy / frontend tests | ⬜ | high priority before Phase B |
+| CI | ✅ | lint, unit, migration check, full integration, frontend build |
+| mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
 
 ---
@@ -63,15 +64,14 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 ## Next (in order)
 
-1. Add CI: ruff + unit + build + integration job, migration check (remote push is done).
-2. Vibe onboarding v1: interests, intent, mood; show in match intro.
-3. Matching v1: weighted interest/intent compatibility over longest-wait.
-4. Preferences: gender, looking-for, fallback, Safe Lane.
-5. Positive stamps + Spark.
-6. Connections + shared streak.
-7. Games (Connect 4, This or That, Would You Rather).
-8. Echoes wall (text, human review).
-9. Theme Studio + PWA/push.
+1. Vibe onboarding v1: interests, intent, mood; show in match intro.
+2. Matching v1: weighted interest/intent compatibility over longest-wait.
+3. Preferences: gender, looking-for, fallback, Safe Lane.
+4. Positive stamps + Spark.
+5. Connections + shared streak.
+6. Games (Connect 4, This or That, Would You Rather).
+7. Echoes wall (text, human review).
+8. Theme Studio + PWA/push.
 
 ---
 
