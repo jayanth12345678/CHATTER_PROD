@@ -26,15 +26,20 @@ import {
   randomDisplayName,
   validateDisplayName,
 } from "../../lib/chatCopy";
-import type { LegalDocument, VibeCatalog } from "../../lib/types";
+import type {
+  LegalDocument,
+  MatchPreferences,
+  VibeCatalog,
+} from "../../lib/types";
 import { useSession } from "../../state/SessionContext";
 import { useToast } from "../../state/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { Avatar } from "../Avatar";
 import { LegalDialog } from "../LegalDocumentView";
 import { DocIcon } from "../DocIcon";
+import { PreferenceFields } from "./PreferenceFields";
 
-type Step = "name" | "vibe" | "consent";
+type Step = "name" | "vibe" | "prefs" | "consent";
 
 const DOC_ICONS: Record<string, string> = {
   terms: "shield",
@@ -64,6 +69,13 @@ export function Onboarding() {
   const [interests, setInterests] = useState<string[]>([]);
   const [intent, setIntent] = useState<string | null>(null);
   const [mood, setMood] = useState<string | null>(null);
+
+  const [preferences, setPreferences] = useState<MatchPreferences>({
+    gender: null,
+    looking_for: [],
+    open_to_fallback: true,
+    safe_lane: false,
+  });
 
   const versionMap = useMemo(
     () =>
@@ -121,10 +133,10 @@ export function Onboarding() {
     setIntent(null);
     setMood(null);
     setFormError(null);
-    setStep("consent");
+    setStep("prefs");
   };
 
-  const goToConsent = (event: FormEvent) => {
+  const goToPrefs = (event: FormEvent) => {
     event.preventDefault();
     if (!vibeComplete) {
       setFormError(
@@ -132,6 +144,17 @@ export function Onboarding() {
       );
       return;
     }
+    setFormError(null);
+    setStep("prefs");
+  };
+
+  const skipPreferences = () => {
+    setPreferences({
+      gender: null,
+      looking_for: [],
+      open_to_fallback: true,
+      safe_lane: false,
+    });
     setFormError(null);
     setStep("consent");
   };
@@ -175,6 +198,7 @@ export function Onboarding() {
           version: document.version,
         })),
         ...vibe,
+        ...preferences,
       });
       push(`Welcome to Chatter, ${cleanName}.`, "success");
     } catch (error) {
@@ -265,17 +289,36 @@ export function Onboarding() {
               className={
                 step === "vibe"
                   ? "is-current"
+                  : step === "prefs" || step === "consent"
+                    ? "is-done"
+                    : ""
+              }
+            >
+              <i>
+                {step === "prefs" || step === "consent" ? (
+                  <Check size={11} />
+                ) : (
+                  "2"
+                )}
+              </i>
+              Your vibe
+            </span>
+            <b aria-hidden />
+            <span
+              className={
+                step === "prefs"
+                  ? "is-current"
                   : step === "consent"
                     ? "is-done"
                     : ""
               }
             >
-              <i>{step === "consent" ? <Check size={11} /> : "2"}</i>
-              Your vibe
+              <i>{step === "consent" ? <Check size={11} /> : "3"}</i>
+              Preferences
             </span>
             <b aria-hidden />
             <span className={step === "consent" ? "is-current" : ""}>
-              <i>3</i>
+              <i>4</i>
               Agreements
             </span>
           </div>
@@ -374,7 +417,7 @@ export function Onboarding() {
               </p>
             </form>
           ) : step === "vibe" ? (
-            <form className="gate-step" onSubmit={goToConsent} noValidate>
+            <form className="gate-step" onSubmit={goToPrefs} noValidate>
               <span className="eyebrow">Step two · optional</span>
               <h2 id="gate-title">What's your vibe?</h2>
               <p className="gate-lede">
@@ -490,7 +533,7 @@ export function Onboarding() {
                       className="btn btn-primary"
                       disabled={!vibeComplete}
                     >
-                      Next: house rules
+                      Next: preferences
                       <ArrowRight size={17} aria-hidden />
                     </button>
                   </div>
@@ -529,9 +572,76 @@ export function Onboarding() {
                 </div>
               ) : null}
             </form>
+          ) : step === "prefs" ? (
+            <form
+              className="gate-step"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setFormError(null);
+                setStep("consent");
+              }}
+              noValidate
+            >
+              <span className="eyebrow">Step three · optional</span>
+              <h2 id="gate-title">Who would you like to meet?</h2>
+              <p className="gate-lede">
+                Preferences are private and only decide who enters your queue.
+                They never appear in a match intro.
+              </p>
+
+              {catalogError ? (
+                <div className="vibe-loading" role="alert">
+                  <p className="gate-error">{catalogError}</p>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void loadCatalog()}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : !catalog ? (
+                <p className="vibe-loading" role="status">
+                  Loading preference options…
+                </p>
+              ) : (
+                <PreferenceFields
+                  catalog={catalog}
+                  value={preferences}
+                  onChange={setPreferences}
+                />
+              )}
+
+              <div className="gate-actions gate-actions-split">
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setStep("vibe")}
+                >
+                  <ArrowLeft size={16} aria-hidden />
+                  Back
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Next: house rules
+                  <ArrowRight size={17} aria-hidden />
+                </button>
+              </div>
+              <button
+                type="button"
+                className="vibe-skip"
+                onClick={skipPreferences}
+              >
+                Skip — match me with everyone
+              </button>
+              <p className="gate-smallprint">
+                <Lock size={12} aria-hidden />
+                Defaults are everyone, widening if the queue is slow, and no
+                Safe Lane. Change them any time in your session panel.
+              </p>
+            </form>
           ) : (
             <form className="gate-step" onSubmit={submit} noValidate>
-              <span className="eyebrow">Step three</span>
+              <span className="eyebrow">Step four</span>
               <h2 id="gate-title">The short version.</h2>
               <p className="gate-lede">
                 Chatter runs on three simple agreements. The full versions are
@@ -643,7 +753,7 @@ export function Onboarding() {
                   type="button"
                   className="btn btn-ghost"
                   onClick={() => {
-                    setStep("vibe");
+                    setStep("prefs");
                     setFormError(null);
                   }}
                   disabled={submitting}

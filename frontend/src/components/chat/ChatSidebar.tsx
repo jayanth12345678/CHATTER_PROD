@@ -10,21 +10,61 @@ import {
   LogOut,
   Pencil,
   ShieldCheck,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
-import { messageFor } from "../../lib/api";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { api, messageFor } from "../../lib/api";
 import { formatDate } from "../../lib/format";
 import { validateDisplayName } from "../../lib/chatCopy";
-import type { ChatMatch, SessionMe } from "../../lib/types";
+import type {
+  ChatMatch,
+  MatchPreferences,
+  SessionMe,
+  VibeCatalog,
+} from "../../lib/types";
 import { useToast } from "../../state/ToastContext";
 import { Avatar } from "../Avatar";
+import { PreferenceFields } from "../consent/PreferenceFields";
+
+const DEFAULT_PREFERENCES: MatchPreferences = {
+  gender: null,
+  looking_for: [],
+  open_to_fallback: true,
+  safe_lane: false,
+};
+
+function preferencesSummary(
+  preferences: MatchPreferences,
+  catalog: VibeCatalog | null,
+): string {
+  const genderLabel = preferences.gender
+    ? (catalog?.genders.find((option) => option.value === preferences.gender)
+        ?.label ?? "Not specified")
+    : "Not specified";
+  const lookingLabel =
+    preferences.looking_for.length === 0
+      ? "Everyone"
+      : preferences.looking_for
+          .map(
+            (value) =>
+              catalog?.looking_for.find((option) => option.value === value)
+                ?.label ?? value,
+          )
+          .join(", ");
+  const extras = [
+    preferences.open_to_fallback ? "widening on" : "no widening",
+    preferences.safe_lane ? "Safe Lane on" : null,
+  ].filter(Boolean);
+  return `${genderLabel} · ${lookingLabel} · ${extras.join(" · ")}`;
+}
 
 export function ChatSidebar({
   me,
   match,
   partnerOnline,
   onRename,
+  onUpdatePreferences,
   onLogout,
   onReport,
   onBlock,
@@ -35,6 +75,7 @@ export function ChatSidebar({
   match: ChatMatch | null;
   partnerOnline: boolean;
   onRename: (name: string) => Promise<void>;
+  onUpdatePreferences: (preferences: MatchPreferences) => Promise<void>;
   onLogout: () => void;
   onReport: () => void;
   onBlock: () => void;
@@ -47,9 +88,50 @@ export function ChatSidebar({
   const [nameError, setNameError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const savedPreferences = me.session.preferences ?? DEFAULT_PREFERENCES;
+  const [catalog, setCatalog] = useState<VibeCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [prefEditing, setPrefEditing] = useState(false);
+  const [prefDraft, setPrefDraft] = useState<MatchPreferences>(savedPreferences);
+  const [prefError, setPrefError] = useState<string | null>(null);
+  const [prefSaving, setPrefSaving] = useState(false);
+
   useEffect(() => {
     setName(me.session.display_name);
   }, [me.session.display_name]);
+
+  const loadCatalog = useCallback(async () => {
+    setCatalogError(null);
+    try {
+      setCatalog(await api.vibes());
+    } catch (error) {
+      setCatalogError(messageFor(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const startPrefEdit = useCallback(() => {
+    setPrefDraft(me.session.preferences ?? DEFAULT_PREFERENCES);
+    setPrefError(null);
+    setPrefEditing(true);
+  }, [me.session.preferences]);
+
+  const savePreferences = async () => {
+    setPrefSaving(true);
+    setPrefError(null);
+    try {
+      await onUpdatePreferences(prefDraft);
+      setPrefEditing(false);
+      push("Matching preferences updated. They apply to your next chat.", "success");
+    } catch (error) {
+      setPrefError(messageFor(error));
+    } finally {
+      setPrefSaving(false);
+    }
+  };
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -174,6 +256,105 @@ export function ChatSidebar({
             Community rules
           </a>
         </div>
+      </section>
+
+      <section className="rail-card rail-prefs" aria-labelledby="rail-prefs">
+        <div className="rail-prefs-head">
+          <h2 id="rail-prefs">
+            <SlidersHorizontal size={15} aria-hidden />
+            Matching preferences
+          </h2>
+          <button
+            type="button"
+            className="rail-edit"
+            onClick={() => {
+              if (prefEditing) {
+                setPrefEditing(false);
+                setPrefError(null);
+              } else {
+                startPrefEdit();
+              }
+            }}
+            aria-label={
+              prefEditing ? "Close preference editor" : "Edit matching preferences"
+            }
+            aria-expanded={prefEditing}
+          >
+            {prefEditing ? (
+              <X size={13} aria-hidden />
+            ) : (
+              <Pencil size={13} aria-hidden />
+            )}
+          </button>
+        </div>
+
+        {prefEditing ? (
+          catalog ? (
+            <>
+              <PreferenceFields
+                catalog={catalog}
+                value={prefDraft}
+                onChange={setPrefDraft}
+                compact
+                idPrefix="rail"
+              />
+              {prefError ? (
+                <p className="rail-error" role="alert">
+                  {prefError}
+                </p>
+              ) : null}
+              <div className="rail-rename-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void savePreferences()}
+                  disabled={prefSaving}
+                >
+                  <Check size={14} aria-hidden />
+                  {prefSaving ? "Saving…" : "Save"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    setPrefEditing(false);
+                    setPrefError(null);
+                  }}
+                  disabled={prefSaving}
+                >
+                  Cancel
+                </button>
+              </div>
+              <p className="rail-micro">
+                Applies to your next chat. Your current stranger never sees this.
+              </p>
+            </>
+          ) : (
+            <div role={catalogError ? "alert" : "status"}>
+              <p className="rail-micro">
+                {catalogError ?? "Loading preference options…"}
+              </p>
+              {catalogError ? (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => void loadCatalog()}
+                >
+                  Try again
+                </button>
+              ) : null}
+            </div>
+          )
+        ) : (
+          <>
+            <p className="rail-prefs-summary">
+              {preferencesSummary(savedPreferences, catalog)}
+            </p>
+            <p className="rail-micro">
+              Private. Used only to decide who enters your queue.
+            </p>
+          </>
+        )}
       </section>
 
       <section className="rail-card rail-you" aria-label="Your anonymous session">

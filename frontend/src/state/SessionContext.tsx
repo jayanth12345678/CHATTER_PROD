@@ -12,6 +12,7 @@ import type {
   Acceptance,
   LegalBundle,
   LegalDocument,
+  MatchPreferences,
   SessionCreateInput,
   SessionMe,
 } from "../lib/types";
@@ -26,6 +27,7 @@ interface SessionContextValue {
   createSession: (input: SessionCreateInput) => Promise<SessionMe>;
   reaccept: (accepted: Acceptance[]) => Promise<SessionMe>;
   rename: (name: string) => Promise<SessionMe>;
+  updatePreferences: (preferences: MatchPreferences) => Promise<SessionMe>;
   logout: () => Promise<void>;
   refreshLegal: () => Promise<void>;
   refreshSession: () => Promise<void>;
@@ -97,6 +99,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return session;
   }, []);
 
+  const updatePreferences = useCallback(
+    async (preferences: MatchPreferences) => {
+      const session = await api.updatePreferences(preferences);
+      setMe(session);
+      return session;
+    },
+    [],
+  );
+
   const logout = useCallback(async () => {
     try {
       await api.logout();
@@ -130,6 +141,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       createSession,
       reaccept,
       rename,
+      updatePreferences,
       logout,
       refreshLegal: loadLegal,
       refreshSession,
@@ -146,6 +158,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       createSession,
       reaccept,
       rename,
+      updatePreferences,
       logout,
       loadLegal,
       refreshSession,

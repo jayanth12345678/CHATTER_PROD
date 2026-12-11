@@ -325,6 +325,180 @@
   color: var(--ink);
 }
 
+/* Vibe + private match preferences ---------------------------------------- */
+
+.vibe-group {
+  min-width: 0;
+  margin: 18px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.vibe-group legend {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.vibe-group legend .mono {
+  font-size: 8.5px;
+  font-weight: 500;
+  color: var(--ink-mute);
+}
+
+.vibe-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vibe-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 11.8px;
+  font-weight: 550;
+  transition:
+    border-color var(--fast) var(--ease),
+    background-color var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+
+.vibe-chip:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.vibe-chip.is-active {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--accent) 30%, var(--surface));
+  color: var(--ink);
+}
+
+.vibe-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.vibe-chip svg {
+  flex: none;
+}
+
+.vibe-loading {
+  margin-top: 18px;
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+
+.vibe-skip {
+  display: block;
+  margin: 12px auto 0;
+  padding: 4px 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-mute);
+  font-size: 10.5px;
+  font-weight: 550;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px;
+}
+
+.vibe-skip:hover {
+  color: var(--ink);
+}
+
+.pref-fields {
+  margin-top: 4px;
+}
+
+.pref-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 7px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--ink-mute);
+}
+
+.pref-note svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.pref-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.pref-checks .check {
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+
+.pref-checks .check-text {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.pref-checks .check-text strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.pref-fields.is-compact .vibe-group {
+  margin-top: 12px;
+}
+
+.pref-fields.is-compact .vibe-group legend {
+  margin-bottom: 6px;
+  font-size: 10px;
+}
+
+.pref-fields.is-compact .vibe-chip {
+  padding: 5px 8px;
+  font-size: 10px;
+}
+
+.pref-fields.is-compact .pref-note {
+  font-size: 8.5px;
+}
+
+.pref-fields.is-compact .pref-checks {
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.pref-fields.is-compact .check {
+  padding: 8px 9px;
+}
+
+.pref-fields.is-compact .check-text {
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.pref-fields.is-compact .check-text strong {
+  font-size: 10px;
+}
+
 .gate-error {
   margin-top: 14px;
   padding: 10px 12px;

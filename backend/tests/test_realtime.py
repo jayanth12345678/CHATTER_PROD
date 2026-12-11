@@ -286,6 +286,144 @@ def test_match_context_explains_shared_interests_without_a_score():
         http_b.close()
 
 
+def test_mutual_gender_preference_blocks_an_unwanted_match():
+    http_a, _ = make_session(
+        "PrefWomanA",
+        preferences={
+            "gender": "woman",
+            "looking_for": ["man"],
+            "open_to_fallback": False,
+        },
+    )
+    http_b, _ = make_session(
+        "PrefManB",
+        preferences={
+            "gender": "man",
+            "looking_for": ["woman"],
+            "open_to_fallback": False,
+        },
+    )
+    http_c, _ = make_session(
+        "PrefWomanC",
+        preferences={
+            "gender": "woman",
+            "looking_for": ["woman"],
+            "open_to_fallback": False,
+        },
+    )
+    http_d, _ = make_session(
+        "PrefWomanD",
+        preferences={
+            "gender": "woman",
+            "looking_for": ["man"],
+            "open_to_fallback": False,
+        },
+    )
+    a = b = c = d = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        c = open_socket(http_c, "C")
+        d = open_socket(http_d, "D")
+
+        a.send("queue.join")
+        a.until("queue.joined")
+        b.send("queue.join")
+        b.until("queue.matched")
+        a.until("queue.matched")
+
+        a.send("chat.end", {"reason": "leave"})
+        a.until("chat.ended")
+        b.until("chat.ended")
+
+        # B is waiting and open to women. C also wants a woman, so B must not
+        # match C. C falls back into the queue instead.
+        b.send("queue.join")
+        b.until("queue.joined")
+        c.send("queue.join")
+        c.until("queue.joined")
+
+        # D wants a man, so B's next candidate scan can finally pair them.
+        d.send("queue.join")
+        matched_b = b.until("queue.matched")
+        matched_d = d.until("queue.matched")
+        assert matched_b["payload"]["match_id"] == matched_d["payload"]["match_id"]
+        assert matched_b["payload"]["partner"]["display_name"] == "PrefWomanD"
+        assert "gender" not in matched_b["payload"]["partner"]
+        assert "preferences" not in matched_b["payload"]["partner"]
+    finally:
+        for socket in (a, b, c, d):
+            if socket is not None:
+                socket.close()
+        for http in (http_a, http_b, http_c, http_d):
+            http.close()
+
+
+def test_safe_lane_skips_a_user_with_an_open_report():
+    http_a, _ = make_session("SafeReportA")
+    http_b, _ = make_session("SafeReportB")
+    http_c, _ = make_session(
+        "SafeLaneC",
+        preferences={
+            "gender": "woman",
+            "looking_for": [],
+            "safe_lane": True,
+        },
+    )
+    http_d, _ = make_session(
+        "SafeReportD",
+        preferences={
+            "gender": "woman",
+            "looking_for": [],
+            "safe_lane": True,
+        },
+    )
+    a = b = c = d = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        c = open_socket(http_c, "C")
+        d = open_socket(http_d, "D")
+
+        a.send("queue.join")
+        a.until("queue.joined")
+        b.send("queue.join")
+        b.until("queue.matched")
+        a.until("queue.matched")
+
+        a.send(
+            "chat.report",
+            {"category": "harassment", "note": None, "block": False},
+        )
+        a.until("chat.ended")
+        b.until("chat.ended")
+
+        # B is back in the queue with an open report. Safe Lane C must skip B,
+        # even though B is the only other person waiting.
+        b.send("queue.join")
+        b.until("queue.joined")
+        c.send("queue.join")
+        c.until("queue.joined")
+        c.expect_no("queue.matched")
+        b.expect_no("queue.matched")
+
+        # A second Safe Lane user D joins. D scans C first (head start) and skips
+        # the flagged B too, so C and D pair and B stays queued.
+        d.send("queue.join")
+        matched_c = c.until("queue.matched")
+        matched_d = d.until("queue.matched")
+        assert matched_c["payload"]["match_id"] == matched_d["payload"]["match_id"]
+        assert matched_c["payload"]["partner"]["display_name"] == "SafeReportD"
+        assert matched_d["payload"]["partner"]["display_name"] == "SafeLaneC"
+        b.expect_no("queue.matched")
+    finally:
+        for socket in (a, b, c, d):
+            if socket is not None:
+                socket.close()
+        for http in (http_a, http_b, http_c, http_d):
+            http.close()
+
+
 def test_websocket_requires_hello_and_cookie():
     http, _ = make_session("HandshakeTester")
     try:

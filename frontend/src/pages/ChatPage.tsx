@@ -143,7 +143,7 @@ function ChatRoom({
       : "Chat — Chatter",
   );
   const navigate = useNavigate();
-  const { rename, logout } = useSession();
+  const { rename, updatePreferences, logout } = useSession();
   const { push } = useToast();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [railOpen, setRailOpen] = useState(false);
@@ -341,6 +341,9 @@ function ChatRoom({
                 match={socket.match}
                 partnerOnline={partnerOnline}
                 onRename={renameSession}
+                onUpdatePreferences={async (preferences) => {
+                  await updatePreferences(preferences);
+                }}
                 onLogout={() => setDialog("logout")}
                 onReport={openReport}
                 onBlock={openBlock}

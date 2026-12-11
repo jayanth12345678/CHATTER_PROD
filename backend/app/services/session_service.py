@@ -29,11 +29,13 @@ from app.schemas import (
     PublicStats,
     SessionCreateRequest,
     SessionMe,
+    SessionPreferencesRequest,
     SessionView,
     VibeView,
 )
 from app.services.legal_service import LegalService
 from app.services.match_lifecycle import MatchLifecycle
+from app.services.preference_service import PreferenceService
 from app.services.presence_service import PresenceService
 from app.services.rate_limit import RateLimiter
 from app.services.vibe_service import VibeService
@@ -74,6 +76,10 @@ class SessionService:
             interests=[interest.value for interest in payload.interests],
             intent=payload.intent.value if payload.intent else None,
             mood=payload.mood.value if payload.mood else None,
+            gender=payload.gender.value if payload.gender else None,
+            looking_for=PreferenceService().serialize_looking_for(payload.looking_for),
+            open_to_fallback=payload.open_to_fallback,
+            safe_lane=payload.safe_lane,
         )
         try:
             await db.commit()
@@ -124,13 +130,12 @@ class SessionService:
                 consent_current=consent_current,
                 missing_consents=missing,
                 vibe=await self._vibe_view(db, session),
+                preferences=PreferenceService().view(session),
             ),
             active_match=active,
         )
 
-    async def _vibe_view(
-        self, db: AsyncSession, session: AnonymousSession
-    ) -> VibeView:
+    async def _vibe_view(self, db: AsyncSession, session: AnonymousSession) -> VibeView:
         interests = await SessionRepository(db).interests_for(session.id)
         return VibeService().view(
             intent=session.intent,
@@ -179,6 +184,28 @@ class SessionService:
     ) -> SessionMe:
         await SessionRepository(db).rename(session, display_name)
         await db.commit()
+        return await self.me(db, session)
+
+    async def set_preferences(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        payload: SessionPreferencesRequest,
+    ) -> SessionMe:
+        """Preferences apply to the next queue join, never to an active chat.
+
+        Safe Lane eligibility is enforced by the schema, so a stored row can
+        never hold a contradictory combination.
+        """
+        await SessionRepository(db).set_preferences(
+            session,
+            gender=payload.gender.value if payload.gender else None,
+            looking_for=PreferenceService().serialize_looking_for(payload.looking_for),
+            open_to_fallback=payload.open_to_fallback,
+            safe_lane=payload.safe_lane,
+        )
+        await db.commit()
+        logger.info("match preferences updated", extra={"session_id": str(session.id)})
         return await self.me(db, session)
 
     async def logout(self, db: AsyncSession, session: AnonymousSession) -> None:

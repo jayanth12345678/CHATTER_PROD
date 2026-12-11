@@ -21,7 +21,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Conversation Deck (icebreakers) | ✅ v1 | 36 curated prompts, 3 tones, session-required API, composer icon |
 | Quiet chat screen | ✅ | one header, one menu, one composer; safety drawer closed by default |
 | Interests / vibe / intent | ✅ v1 | 16 curated interests, 5 intents, 5 moods; onboarding step; in match intro |
-| Gender preference + Safe Lane | ⬜ | design in blueprint 04 |
+| Match preferences + Safe Lane | ✅ v1 | mutual gender filter, opt-in fallback, report/block-aware Safe Lane priority |
 | Positive stamps + Spark | ⬜ | design in blueprint 04 |
 | Saved connections + streaks | ⬜ | design in blueprint 04 |
 | Games | ⬜ | Connect 4 first |
@@ -31,6 +31,42 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Match preferences + Safe Lane v1
+
+**Problem:** the queue only understood “everyone”, and a report protected the
+reporter but not the next person. Women had no way to say who they wanted to meet.
+
+**What shipped:**
+
+- Private session fields: `gender`, `looking_for` (canonical CSV),
+  `open_to_fallback` (default on), `safe_lane` (default off). Gender is never
+  included in a partner payload and is not searchable.
+- Onboarding gains an optional “Who would you like to meet?” step, and the
+  session rail gains a compact editor so Safe Lane is always reversible.
+- `PATCH /v1/sessions/me/preferences` replaces the full preference set. Safe Lane
+  is offered to women and non-binary people only and is rejected server-side for
+  anyone else, even if a client sends the flag directly.
+- Matching is a **mutual** filter: both sides' `looking_for` must accept the
+  other. Fallback only relaxes the side that has waited past
+  `PREFERENCE_FALLBACK_SECONDS`; it never overrides the other person's choice.
+- Safe Lane adds a private queue head start (`SAFE_LANE_PRIORITY_SECONDS`) and
+  skips candidates with an open report in the window or blocks from
+  `SAFE_LANE_BLOCK_THRESHOLD` distinct women/non-binary users. It applies no matter
+  which side triggered the scan. The head start is removed when computing real
+  wait time, so enabling Safe Lane does not widen someone's preference instantly.
+- People who fail only a soft preference/Safe Lane filter keep their original
+  queue position; only inactive, offline, blocked, or already-matched sessions
+  are dropped from the scan window.
+- Migration `20261211_c2d4e6f8a9b1_match_preferences.py`; new env knobs in
+  `.env.example`. No new dependency or paid service.
+- Tests: 8 preference unit tests, 6 HTTP contract tests (defaults, storage,
+  update, Safe Lane rejection, unknown gender, catalog), and 2 realtime tests
+  (mutual exclusion, report-aware Safe Lane). Full backend suite **44 passed**
+  against real Postgres
+  + Redis; `ruff` clean; `npm run build` passes.
 
 ---
 
@@ -120,12 +156,11 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 ## Next (in order)
 
-1. Preferences: gender, looking-for, fallback, Safe Lane.
-2. Positive stamps + Spark.
-3. Connections + shared streak.
-4. Games (Connect 4, This or That, Would You Rather).
-5. Echoes wall (text, human review).
-6. Theme Studio + PWA/push.
+1. Positive stamps + Spark: “would talk again?” + 2 positive tags, mutual-only reveal.
+2. Connections + shared streak.
+3. Games (Connect 4, This or That, Would You Rather).
+4. Echoes wall (text, human review).
+5. Theme Studio + PWA/push.
 
 ---
 

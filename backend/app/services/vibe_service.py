@@ -7,13 +7,20 @@ are enough to start better conversations, and every label is known at deploy tim
 
 from __future__ import annotations
 
-from app.models.enums import InterestSlug, VibeIntent, VibeMood
+from app.models.enums import (
+    SAFE_LANE_GENDERS,
+    InterestSlug,
+    MatchGender,
+    VibeIntent,
+    VibeMood,
+)
 from app.schemas import (
     VibeCatalog,
     VibeInterestOption,
     VibeOption,
     VibeView,
 )
+from app.services.preference_service import PreferenceService
 
 INTEREST_LABELS: dict[str, str] = {
     InterestSlug.MUSIC.value: "Music",
@@ -56,6 +63,7 @@ class VibeService:
 
     def catalog(self) -> VibeCatalog:
         """Order matters: the client renders chips in this order."""
+        preferences = PreferenceService()
         return VibeCatalog(
             interests=[
                 VibeInterestOption(slug=InterestSlug(slug), label=label)
@@ -68,6 +76,11 @@ class VibeService:
             moods=[
                 VibeOption(value=value, label=label)
                 for value, label in MOOD_LABELS.items()
+            ],
+            genders=preferences.catalog_genders(),
+            looking_for=preferences.catalog_looking_for(),
+            safe_lane_genders=[
+                gender for gender in MatchGender if gender in SAFE_LANE_GENDERS
             ],
         )
 

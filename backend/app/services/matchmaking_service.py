@@ -6,6 +6,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -24,6 +25,7 @@ from app.schemas import PublicStats, VibeView
 from app.services.compatibility_service import Compatibility, score_pair
 from app.services.legal_service import LegalService
 from app.services.match_lifecycle import MatchLifecycle
+from app.services.preference_service import PreferenceService
 from app.services.presence_service import QUEUE_KEY, PresenceService
 from app.services.rate_limit import RateLimiter
 from app.services.vibe_service import VibeService
@@ -161,6 +163,11 @@ class MatchmakingService:
         self, db: AsyncSession, session: AnonymousSession
     ) -> QueueJoinResult:
         now_ms = int(time.time() * 1000)
+        join_score = PreferenceService().queue_score(
+            now_ms=now_ms,
+            safe_lane=bool(session.safe_lane),
+            priority_seconds=self._settings.safe_lane_priority_seconds,
+        )
         try:
             await self._redis.zremrangebyscore(
                 QUEUE_KEY, "-inf", now_ms - QUEUE_MAX_AGE_MS
@@ -168,7 +175,7 @@ class MatchmakingService:
         except RedisError as exc:
             raise service_unavailable("Matching is briefly unavailable.") from exc
 
-        candidates = await self._pop_candidates(db, session, now_ms)
+        candidates = await self._pop_candidates(db, session, now_ms, join_score)
         # Highest compatibility first; an equal score keeps the longest waiter.
         candidates.sort(
             key=lambda candidate: (
@@ -196,7 +203,7 @@ class MatchmakingService:
                 return QueueJoinResult(queued=False, match_id=match.id, resumed=True)
             await self._redis.delete(self._presence.match_key(session.id))
 
-        await self._redis.zadd(QUEUE_KEY, {str(session.id): now_ms})
+        await self._redis.zadd(QUEUE_KEY, {str(session.id): join_score})
         return QueueJoinResult(queued=True)
 
     async def _pop_candidates(
@@ -204,16 +211,20 @@ class MatchmakingService:
         db: AsyncSession,
         session: AnonymousSession,
         now_ms: int,
+        join_score: int,
     ) -> list[WaitingCandidate]:
         """Pop and score a short FIFO window. Hard safety filters run first."""
         repo = SessionRepository(db)
         viewer_interests = await repo.interests_for(session.id)
         candidates: list[WaitingCandidate] = []
+        # People who fail only a *soft* filter (preference or Safe Lane) are not
+        # removed from the queue; they keep their original wait position.
+        deferred: list[tuple[uuid.UUID, float]] = []
 
         for _ in range(MATCH_SCAN_LIMIT):
             try:
                 popped = await self._redis.eval(
-                    _POP_OR_JOIN, 1, QUEUE_KEY, now_ms, str(session.id)
+                    _POP_OR_JOIN, 1, QUEUE_KEY, join_score, str(session.id)
                 )
             except RedisError as exc:
                 raise service_unavailable("Matching is briefly unavailable.") from exc
@@ -231,6 +242,12 @@ class MatchmakingService:
             if not await self._candidate_ok(db, session, partner):
                 continue
 
+            if not await self._preference_ok(
+                db, session, partner, now_ms=now_ms, partner_score=partner_score
+            ):
+                deferred.append((partner.id, partner_score))
+                continue
+
             compatibility = score_pair(
                 viewer_interests=viewer_interests,
                 viewer_intent=session.intent,
@@ -238,7 +255,7 @@ class MatchmakingService:
                 partner_interests=await repo.interests_for(partner.id),
                 partner_intent=partner.intent,
                 partner_mood=partner.mood,
-                waited_ms=max(0.0, now_ms - partner_score),
+                waited_ms=self._actual_wait_ms(partner, partner_score, now_ms),
             )
             candidates.append(
                 WaitingCandidate(
@@ -248,18 +265,40 @@ class MatchmakingService:
                 )
             )
 
+        await self._requeue_pair_scores(deferred)
         return candidates
+
+    def _actual_wait_ms(
+        self,
+        session: AnonymousSession,
+        queue_score: float,
+        now_ms: int,
+    ) -> float:
+        """Undo the Safe Lane head start so fallback waits on real time.
+
+        Queue scores store ``join_ms - priority``. Without this correction a
+        Safe Lane user would look like they had already waited a minute and
+        would widen their own preference instantly.
+        """
+        head_start = (
+            self._settings.safe_lane_priority_seconds * 1000 if session.safe_lane else 0
+        )
+        return max(0.0, now_ms - queue_score - head_start)
 
     async def _requeue(self, candidates: list[WaitingCandidate]) -> None:
         if not candidates:
             return
+        await self._requeue_pair_scores(
+            [(candidate.session.id, candidate.queue_score) for candidate in candidates]
+        )
+
+    async def _requeue_pair_scores(self, rows: list[tuple[uuid.UUID, float]]) -> None:
+        if not rows:
+            return
         try:
             await self._redis.zadd(
                 QUEUE_KEY,
-                {
-                    str(candidate.session.id): candidate.queue_score
-                    for candidate in candidates
-                },
+                {str(session_id): score for session_id, score in rows},
             )
         except RedisError:
             logger.warning("could not requeue compatibility candidates", exc_info=True)
@@ -270,6 +309,7 @@ class MatchmakingService:
         session: AnonymousSession,
         partner: AnonymousSession | None,
     ) -> bool:
+        """Hard safety checks: nobody can bypass these with preferences."""
         if partner is None:
             return False
         if partner.status.value != "active":
@@ -282,10 +322,67 @@ class MatchmakingService:
         except RedisError:
             logger.warning("presence check failed while matching", exc_info=True)
             return False
-        if await MatchRepository(db).blocked_between(session.id, partner.id):
+
+        repo = MatchRepository(db)
+        if await repo.blocked_between(session.id, partner.id):
             return False
-        active = await MatchRepository(db).get_active_for(partner.id)
+        active = await repo.get_active_for(partner.id)
         return active is None
+
+    async def _preference_ok(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        partner: AnonymousSession,
+        *,
+        now_ms: int,
+        partner_score: float,
+    ) -> bool:
+        preferences = PreferenceService()
+        # The joiner has just (re)entered at now; only the waiting partner can
+        # have earned a fallback window. The partner's own filter still applies.
+        partner_fallback = preferences.fallback_active(
+            open_to_fallback=partner.open_to_fallback,
+            waited_ms=self._actual_wait_ms(partner, partner_score, now_ms),
+            threshold_seconds=self._settings.preference_fallback_seconds,
+        )
+        if not preferences.mutual_match(
+            viewer_gender=session.gender,
+            viewer_looking_for=preferences.parse_looking_for(session.looking_for),
+            viewer_fallback_active=False,
+            partner_gender=partner.gender,
+            partner_looking_for=preferences.parse_looking_for(partner.looking_for),
+            partner_fallback_active=partner_fallback,
+        ):
+            return False
+
+        # Safe Lane must hold no matter which side triggered the scan.
+        if not await self._safe_lane_ok(db, guarded=session, candidate=partner):
+            return False
+        return await self._safe_lane_ok(db, guarded=partner, candidate=session)
+
+    async def _safe_lane_ok(
+        self,
+        db: AsyncSession,
+        *,
+        guarded: AnonymousSession,
+        candidate: AnonymousSession,
+    ) -> bool:
+        """A Safe Lane participant is never paired with a flagged candidate."""
+        if not guarded.safe_lane:
+            return True
+        repo = MatchRepository(db)
+        now = now_utc()
+        if await repo.count_open_reports_against(
+            candidate.id,
+            since=now - timedelta(days=self._settings.safe_lane_report_window_days),
+        ):
+            return False
+        blocked = await repo.count_safe_lane_blocks_against(
+            candidate.id,
+            since=now - timedelta(days=self._settings.safe_lane_block_window_days),
+        )
+        return blocked < self._settings.safe_lane_block_threshold
 
     async def _create_match(
         self,

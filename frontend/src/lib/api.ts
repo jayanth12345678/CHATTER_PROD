@@ -4,6 +4,7 @@ import type {
   IcebreakerTone,
   LegalBundle,
   LegalDocument,
+  MatchPreferences,
   PublicStats,
   SessionCreateInput,
   SessionMe,
@@ -128,6 +129,13 @@ export const api = {
     return request<SessionMe>("/v1/sessions/me", {
       method: "PATCH",
       body: JSON.stringify({ display_name: displayName }),
+    });
+  },
+
+  updatePreferences(preferences: MatchPreferences): Promise<SessionMe> {
+    return request<SessionMe>("/v1/sessions/me/preferences", {
+      method: "PATCH",
+      body: JSON.stringify(preferences),
     });
   },
 

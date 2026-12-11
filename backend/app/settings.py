@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     match_disconnect_grace_seconds: int = 25
     max_ws_frame_bytes: int = 16_384
 
+    # Mutual match preferences. Fallback only relaxes the side that opted in.
+    preference_fallback_seconds: int = 45
+    safe_lane_priority_seconds: int = 60
+    safe_lane_report_window_days: int = 30
+    safe_lane_block_window_days: int = 90
+    safe_lane_block_threshold: int = 3
+
     legal_required_slugs: str = "terms,privacy,guidelines"
     legal_seed_version: str = "1.0.0"
 

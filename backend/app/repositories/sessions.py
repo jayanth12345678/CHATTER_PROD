@@ -29,6 +29,10 @@ class SessionRepository:
         interests: list[str],
         intent: str | None,
         mood: str | None,
+        gender: str | None,
+        looking_for: str | None,
+        open_to_fallback: bool,
+        safe_lane: bool,
     ) -> AnonymousSession:
         session = AnonymousSession(
             token_hash=token_hash,
@@ -39,6 +43,10 @@ class SessionRepository:
             expires_at=expires_at,
             intent=intent,
             mood=mood,
+            gender=gender,
+            looking_for=looking_for,
+            open_to_fallback=open_to_fallback,
+            safe_lane=safe_lane,
         )
         self._db.add(session)
         await self._db.flush()
@@ -96,6 +104,20 @@ class SessionRepository:
 
     async def rename(self, session: AnonymousSession, display_name: str) -> None:
         session.display_name = display_name
+
+    async def set_preferences(
+        self,
+        session: AnonymousSession,
+        *,
+        gender: str | None,
+        looking_for: str | None,
+        open_to_fallback: bool,
+        safe_lane: bool,
+    ) -> None:
+        session.gender = gender
+        session.looking_for = looking_for
+        session.open_to_fallback = open_to_fallback
+        session.safe_lane = safe_lane
 
     async def end(self, session: AnonymousSession, reason: str = "user_logout") -> None:
         if session.status == SessionStatus.ACTIVE:

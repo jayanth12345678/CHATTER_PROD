@@ -8,7 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.core.security import validate_display_name
 from app.models.enums import (
+    SAFE_LANE_GENDERS,
     InterestSlug,
+    MatchGender,
     ReportCategory,
     VibeIntent,
     VibeMood,
@@ -73,6 +75,10 @@ class SessionCreateRequest(BaseModel):
     interests: list[InterestSlug] = Field(default_factory=list, max_length=5)
     intent: VibeIntent | None = None
     mood: VibeMood | None = None
+    gender: MatchGender | None = None
+    looking_for: list[MatchGender] = Field(default_factory=list, max_length=3)
+    open_to_fallback: bool = True
+    safe_lane: bool = False
 
     @field_validator("display_name")
     @classmethod
@@ -88,6 +94,15 @@ class SessionCreateRequest(BaseModel):
                 unique.append(item)
         return unique
 
+    @field_validator("looking_for")
+    @classmethod
+    def _dedupe_looking_for(cls, value: list[MatchGender]) -> list[MatchGender]:
+        unique: list[MatchGender] = []
+        for item in value:
+            if item not in unique:
+                unique.append(item)
+        return unique
+
     @model_validator(mode="after")
     def _complete_vibe(self) -> "SessionCreateRequest":
         """Vibe is optional, but a half-filled vibe is never stored."""
@@ -97,6 +112,17 @@ class SessionCreateRequest(BaseModel):
             raise ValueError("Pick between 3 and 5 interests.")
         if self.intent is None or self.mood is None:
             raise ValueError("Choose what you are here for and a mood.")
+        return self
+
+    @model_validator(mode="after")
+    def _safe_lane_needs_eligible_gender(self) -> "SessionCreateRequest":
+        """Safe Lane is a safety tool for women and non-binary people.
+
+        A man selecting it would invert the feature's purpose, so the server
+        rejects it even if a client sends the flag directly.
+        """
+        if self.safe_lane and self.gender not in SAFE_LANE_GENDERS:
+            raise ValueError("Safe Lane is available to women and non-binary people.")
         return self
 
     @field_validator("age_confirmed")
@@ -127,6 +153,35 @@ class SessionPatchRequest(BaseModel):
         return validate_display_name(value)
 
 
+class SessionPreferencesRequest(BaseModel):
+    """Full replacement of the private matching inputs.
+
+    Deliberately not a partial patch: the client always sends the complete
+    preference set, so there is no way to leave Safe Lane on while switching to
+    an ineligible gender.
+    """
+
+    gender: MatchGender | None = None
+    looking_for: list[MatchGender] = Field(default_factory=list, max_length=3)
+    open_to_fallback: bool = True
+    safe_lane: bool = False
+
+    @field_validator("looking_for")
+    @classmethod
+    def _dedupe_looking_for(cls, value: list[MatchGender]) -> list[MatchGender]:
+        unique: list[MatchGender] = []
+        for item in value:
+            if item not in unique:
+                unique.append(item)
+        return unique
+
+    @model_validator(mode="after")
+    def _safe_lane_needs_eligible_gender(self) -> "SessionPreferencesRequest":
+        if self.safe_lane and self.gender not in SAFE_LANE_GENDERS:
+            raise ValueError("Safe Lane is available to women and non-binary people.")
+        return self
+
+
 class VibeInterestOption(BaseModel):
     slug: InterestSlug
     label: str
@@ -141,6 +196,19 @@ class VibeCatalog(BaseModel):
     interests: list[VibeInterestOption]
     intents: list[VibeOption]
     moods: list[VibeOption]
+    genders: list[VibeOption]
+    looking_for: list[VibeOption]
+    # Server-owned eligibility rule so the client never invents its own.
+    safe_lane_genders: list[MatchGender]
+
+
+class MatchPreferencesView(BaseModel):
+    """The session's own private preferences. Never used as a partner payload."""
+
+    gender: MatchGender | None = None
+    looking_for: list[MatchGender] = Field(default_factory=list)
+    open_to_fallback: bool = True
+    safe_lane: bool = False
 
 
 class VibeView(BaseModel):
@@ -170,6 +238,7 @@ class SessionView(BaseModel):
     consent_current: bool
     missing_consents: list[str]
     vibe: VibeView = Field(default_factory=VibeView)
+    preferences: MatchPreferencesView = Field(default_factory=MatchPreferencesView)
 
 
 class SessionMe(BaseModel):

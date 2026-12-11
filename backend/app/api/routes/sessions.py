@@ -12,6 +12,7 @@ from app.schemas import (
     SessionCreateRequest,
     SessionMe,
     SessionPatchRequest,
+    SessionPreferencesRequest,
 )
 from app.services.session_service import SessionService
 
@@ -56,6 +57,22 @@ async def rename_session(
 ) -> SessionMe:
     _no_store(response)
     return await SessionService().rename(db, session, payload.display_name)
+
+
+@router.patch("/me/preferences", response_model=SessionMe)
+async def update_preferences(
+    payload: SessionPreferencesRequest,
+    response: Response,
+    db: DbSession,
+    session: CurrentSession,
+) -> SessionMe:
+    """Replace private match preferences without touching the active chat.
+
+    Preferences are editable at any time because Safe Lane must be reversible.
+    They only influence queue joins made after this call.
+    """
+    _no_store(response)
+    return await SessionService().set_preferences(db, session, payload)
 
 
 @router.post("/consent", response_model=SessionMe)

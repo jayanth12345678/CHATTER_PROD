@@ -55,6 +55,16 @@ export interface VibeCatalog {
   interests: VibeInterestOption[];
   intents: VibeOption[];
   moods: VibeOption[];
+  genders: VibeOption[];
+  looking_for: VibeOption[];
+  safe_lane_genders: string[];
+}
+
+export interface MatchPreferences {
+  gender: string | null;
+  looking_for: string[];
+  open_to_fallback: boolean;
+  safe_lane: boolean;
 }
 
 export interface PartnerView {
@@ -76,6 +86,7 @@ export interface SessionView {
   consent_current: boolean;
   missing_consents: string[];
   vibe?: VibeView;
+  preferences?: MatchPreferences;
 }
 
 export interface SessionMe {
@@ -112,6 +123,10 @@ export interface SessionCreateInput {
   interests?: string[];
   intent?: string;
   mood?: string;
+  gender?: string | null;
+  looking_for?: string[];
+  open_to_fallback?: boolean;
+  safe_lane?: boolean;
 }
 
 export interface Envelope<T = Record<string, unknown>> {

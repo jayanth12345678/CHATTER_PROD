@@ -174,8 +174,11 @@ Browser A                     Server                       Browser B
    |<-- chat.ended --------------|-- chat.ended --------------->|
 ```
 
-1. A queued browser waits in a Redis sorted set scored by join time. The oldest
-   waiter is matched first.
+1. A queued browser waits in a Redis sorted set. A joining session inspects a
+   short FIFO window (at most 12), discards anyone who fails the hard safety,
+   block, or mutual preference filters, then claims the best compatibility
+   score. Unselected people keep their original place. Safe Lane adds a private
+   queue head start; neither the flag nor gender ever reaches the wire.
 2. A match is a PostgreSQL row with two distinct sessions and status `active`.
    Redis only carries the transient queue and the "which match is this session
    in" pointer.

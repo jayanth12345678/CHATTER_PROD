@@ -190,6 +190,7 @@ def make_session(
     versions: dict[str, str] | None = None,
     identity: str | None = None,
     vibe: dict | None = None,
+    preferences: dict | None = None,
 ) -> tuple[httpx.Client, dict]:
     if required is None or versions is None:
         required, versions, _ = legal_versions()
@@ -205,6 +206,8 @@ def make_session(
     }
     if vibe:
         body.update(vibe)
+    if preferences:
+        body.update(preferences)
     response = http.post("/v1/sessions", headers=headers, json=body)
     if response.status_code != 201:
         http.close()
@@ -246,6 +249,16 @@ class Socket:
             if frame["type"] == event:
                 return frame
         raise AssertionError(f"{self.name} never received {event}")
+
+    def expect_no(self, event: str, timeout: float = 1.0) -> None:
+        """Fail if the event arrives before the short window closes."""
+        while True:
+            try:
+                frame = json.loads(self.ws.recv(timeout=timeout))
+            except TimeoutError:
+                return
+            if frame["type"] == event:
+                raise AssertionError(f"{self.name} unexpectedly received {event}")
 
     def close(self) -> None:
         try:

@@ -39,6 +39,22 @@ class ReportStatus(StrEnum):
     DISMISSED = "dismissed"
 
 
+class MatchGender(StrEnum):
+    """Self-reported, private, and used only to enforce mutual preferences.
+
+    Never included in a partner payload. None means the user skipped the step.
+    """
+
+    WOMAN = "woman"
+    MAN = "man"
+    NONBINARY = "nonbinary"
+
+
+# Safe Lane exists because women and non-binary people face different risks in
+# anonymous 1:1 chat. One constant keeps the schema and the matcher in sync.
+SAFE_LANE_GENDERS = frozenset({MatchGender.WOMAN, MatchGender.NONBINARY})
+
+
 class InterestSlug(StrEnum):
     """Curated interests only. No free-text tags means no moderation surface."""
 

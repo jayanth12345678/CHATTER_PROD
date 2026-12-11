@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Enum,
     ForeignKey,
@@ -58,6 +59,13 @@ class AnonymousSession(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     end_reason: Mapped[str | None] = mapped_column(String(32))
     intent: Mapped[str | None] = mapped_column(String(16))
     mood: Mapped[str | None] = mapped_column(String(16))
+    # Private matching inputs. Not a public profile and never sent to a partner.
+    gender: Mapped[str | None] = mapped_column(String(16))
+    looking_for: Mapped[str | None] = mapped_column(String(48))
+    open_to_fallback: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False
+    )
+    safe_lane: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class SessionInterest(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):

@@ -5,13 +5,14 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import now_utc
 from app.models.chat import Block, Match, Message, Report
-from app.models.enums import MatchStatus, ReportStatus
+from app.models.enums import SAFE_LANE_GENDERS, MatchStatus, ReportStatus
+from app.models.sessions import AnonymousSession
 
 
 class MatchRepository:
@@ -174,6 +175,47 @@ class MatchRepository:
             .limit(1)
         )
         return result.scalar_one_or_none() is not None
+
+    async def count_open_reports_against(
+        self, session_id: uuid.UUID, *, since: datetime
+    ) -> int:
+        """Safe Lane excludes people with a report still awaiting review.
+
+        This is a matching-layer signal, not a verdict. It is scoped to Safe Lane
+        only so a single bad-faith report cannot silently exile someone from the
+        general pool.
+        """
+        result = await self._db.execute(
+            select(func.count(Report.id)).where(
+                Report.reported_session_id == session_id,
+                Report.status == ReportStatus.OPEN,
+                Report.created_at >= since,
+            )
+        )
+        return int(result.scalar_one())
+
+    async def count_safe_lane_blocks_against(
+        self, session_id: uuid.UUID, *, since: datetime
+    ) -> int:
+        """Distinct women/non-binary users who blocked this session.
+
+        Gender is the stable signal here, not the blocker's current Safe Lane
+        flag: turning Safe Lane off must not erase a block that already happened.
+        """
+        protected = [gender.value for gender in SAFE_LANE_GENDERS]
+        result = await self._db.execute(
+            select(func.count(func.distinct(Block.blocker_session_id)))
+            .join(
+                AnonymousSession,
+                AnonymousSession.id == Block.blocker_session_id,
+            )
+            .where(
+                Block.blocked_session_id == session_id,
+                Block.created_at >= since,
+                AnonymousSession.gender.in_(protected),
+            )
+        )
+        return int(result.scalar_one())
 
     async def stale_active_matches(
         self, older_than: datetime, limit: int = 100
