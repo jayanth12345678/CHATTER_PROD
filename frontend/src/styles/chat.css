@@ -1273,6 +1273,152 @@
   font-weight: 650;
 }
 
+/* In-chat game ------------------------------------------------------------- */
+
+.game-invite {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  padding: 7px 15px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  font-size: 10.5px;
+}
+
+.game-invite svg {
+  flex: none;
+  color: var(--accent-deep);
+}
+
+.game-invite-copy {
+  flex: 1;
+  min-width: 140px;
+  color: var(--ink-soft);
+}
+
+.game-invite-copy strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.game-invite-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.game-invite .btn {
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 9px;
+}
+
+.game-invite.is-active {
+  background: color-mix(in srgb, var(--mint) 12%, var(--surface));
+}
+
+.connect4-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.connect4-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.game-clock {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 10px;
+  color: var(--ink-mute);
+}
+
+.connect4 {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: clamp(4px, 1.4vw, 8px);
+  padding: clamp(8px, 2vw, 14px);
+  border: 1.5px solid var(--line-strong);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-soft));
+}
+
+.connect4-cell {
+  width: 100%;
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  transition:
+    transform 120ms var(--ease),
+    background-color 120ms var(--ease);
+}
+
+.connect4-cell:disabled {
+  cursor: default;
+}
+
+.connect4-cell:not(:disabled):hover {
+  transform: translateY(-2px);
+  background: var(--surface-soft);
+}
+
+.connect4-cell.is-filled.is-you {
+  background: var(--accent);
+  box-shadow:
+    inset 0 -3px 0 rgba(0, 0, 0, 0.18),
+    0 0 0 2px color-mix(in srgb, var(--accent-deep) 45%, transparent);
+}
+
+.connect4-cell.is-filled.is-them {
+  background: var(--rose);
+  box-shadow:
+    inset 0 -3px 0 rgba(0, 0, 0, 0.18),
+    0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+.connect4-cell.is-winning {
+  outline: 3px solid var(--ink);
+  outline-offset: -3px;
+}
+
+.connect4-legend {
+  margin: 0;
+  text-align: center;
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  color: var(--ink-mute);
+}
+
+.turnstile-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+
+.connection-safety {
+  flex: none;
+  color: var(--ink-mute);
+}
+
+.connection-safety:hover {
+  color: var(--ink);
+}
+
 .message-scroll {
   flex: 1;
   min-height: 0;

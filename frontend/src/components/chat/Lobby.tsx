@@ -36,8 +36,11 @@ export function Lobby({
   ringingId,
   keepingSpark,
   withdrawingSpark,
+  matchingEnabled = true,
+  connectionsEnabled = true,
   onRing,
   onRemove,
+  onSafety,
   onKeep,
   onWithdraw,
 }: {
@@ -50,8 +53,11 @@ export function Lobby({
   ringingId?: string | null;
   keepingSpark?: boolean;
   withdrawingSpark?: boolean;
+  matchingEnabled?: boolean;
+  connectionsEnabled?: boolean;
   onRing?: (connectionId: string) => void;
   onRemove?: (connection: SavedConnection) => void;
+  onSafety?: (connection: SavedConnection) => void;
   onKeep?: (matchId: string) => void;
   onWithdraw?: () => void;
 }) {
@@ -80,13 +86,21 @@ export function Lobby({
             type="button"
             className="btn btn-primary btn-lg"
             onClick={onStart}
-            disabled={starting}
+            disabled={starting || !matchingEnabled}
           >
-            {starting ? "Opening the queue…" : "Meet a stranger"}
-            {starting ? null : <ArrowUpRight size={18} aria-hidden />}
+            {!matchingEnabled
+              ? "Matching is paused"
+              : starting
+                ? "Opening the queue…"
+                : "Meet a stranger"}
+            {starting || !matchingEnabled ? null : (
+              <ArrowUpRight size={18} aria-hidden />
+            )}
           </button>
           <span className="lobby-wait mono">
-            Usually quick when people are online
+            {matchingEnabled
+              ? "Usually quick when people are online"
+              : "Safety actions still work while matching is paused."}
           </span>
         </div>
         <ul className="lobby-trust">
@@ -130,9 +144,13 @@ export function Lobby({
                 type="button"
                 className="keep-inline"
                 onClick={() => onKeep?.(spark.matchId)}
-                disabled={!onKeep || keepingSpark}
+                disabled={!onKeep || keepingSpark || !connectionsEnabled}
               >
-                {keepingSpark ? "Keeping…" : "Keep connection"}
+                {!connectionsEnabled
+                  ? "Connections paused"
+                  : keepingSpark
+                    ? "Keeping…"
+                    : "Keep connection"}
               </button>
             ) : sparkState === "keeping" ? (
               <span className="keep-inline-note">
@@ -185,20 +203,37 @@ export function Lobby({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm connection-ring"
-                    disabled={!connection.online || ringingId === connection.id}
+                    disabled={
+                      !connection.online ||
+                      ringingId === connection.id ||
+                      !connectionsEnabled
+                    }
                     title={
-                      connection.online
-                        ? `Open a private room with ${connection.partner_name}`
-                        : `${connection.partner_name} is away right now`
+                      !connectionsEnabled
+                        ? "Connections are paused right now"
+                        : connection.online
+                          ? `Open a private room with ${connection.partner_name}`
+                          : `${connection.partner_name} is away right now`
                     }
                     onClick={() => onRing?.(connection.id)}
                   >
                     <BellRing size={13} aria-hidden />
                     {ringingId === connection.id
                       ? "Ringing…"
-                      : connection.online
-                        ? "Ring"
-                        : "Away"}
+                      : !connectionsEnabled
+                        ? "Paused"
+                        : connection.online
+                          ? "Ring"
+                          : "Away"}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button connection-safety"
+                    aria-label={`Report or block connection with ${connection.partner_name}`}
+                    title="Report or block"
+                    onClick={() => onSafety?.(connection)}
+                  >
+                    <ShieldCheck size={13} aria-hidden />
                   </button>
                   <button
                     type="button"

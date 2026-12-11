@@ -23,15 +23,109 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Interests / vibe / intent | ✅ v1 | 16 curated interests, 5 intents, 5 moods; onboarding step; in match intro |
 | Match preferences + Safe Lane | ✅ v1 | mutual gender filter, opt-in fallback, report/block-aware Safe Lane priority |
 | Positive stamps + Spark | ✅ v1 | private would-again note, 2 curated stamps, mutual-only Spark with 7-day expiry |
-| Retention | ✅ | no inbox; `scripts/retention.py` purges ended matches/messages after 30 days, reports after 180; Spark 7 days |
+| Retention | ✅ | daily in-process sweep + CLI/dry run; matches/messages 30 days, reports 180, ended sessions 30, Spark 7 days |
 | Saved connections + streaks | ✅ v1 | private mutual keep, 3-link cap, online ring, UTC shared streak, report freeze/block sever |
-| Games | ⬜ | Connect 4 first |
+| Connect 4 | ✅ v1 | server-authoritative board, invite/accept/decline/move/leave, reconnect, turn timer, match-bound |
+| Moderation dashboard | ✅ v1 | internal Basic auth + CSRF, evidence snapshots, resolve/ban, audit trail, CLI fallback |
+| Turnstile bot check | ✅ | optional locally, mandatory in production; public site key via `/v1/config` |
+| Kill switches | ✅ | chat, matching, connections, games; safety actions never gated |
+| Observability | ✅ | `/health/*`, `/status`, token-protected `/metrics`, JSON logs, optional Sentry |
+| Backup / restore | ✅ | `ops/backup.ps1`, `ops/restore-drill.ps1`, verified drill |
+| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/report/end; CI job configured |
+| Load test | ✅ | documented local breaking point at 500–600 sockets |
+| Daily retention | ✅ | in-process daily sweep + manual CLI/dry run |
+| Campus/city launch seed | 📋 | operational checklist in `docs/RUNBOOK.md`; real invited people only |
 | Echoes wall | ⬜ | text + human review first |
 | Photos / voice / video | ⬜ | deferred; needs moderation + cost tier |
 | Payments / Pro | ⬜ | deferred until retention proof |
-| CI | ✅ | lint, unit, migration check, full integration, frontend build |
+| CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Phase A launch slice
+
+**Goal:** finish the half-built launch slice and make it operable: one in-chat
+game, a real moderation workflow, bot protection, kill switches, production
+hardening, observability, backups, retention, and honest end-to-end verification.
+
+**What shipped:**
+
+- **Connect 4 v1.** New `games` table and `app/games/connect4.py` rules. The
+  server owns the board, turn order, win/draw detection and the 120-second turn
+  timer; the client only sends a column. `game.invite`, `game.accept`,
+  `game.decline`, `game.move`, `game.leave`; an invite expires after 60 seconds,
+  a reconnect restores the open board, and ending the match abandons it. An
+  expired board no longer blocks a fresh invite while the sweeper is between
+  ticks. Unranked, no Spark/connection effect. Feature flag `FEATURE_GAMES_ENABLED`.
+- **Moderation dashboard v1.** `/internal/moderation` is a server-rendered
+  operator surface, absent from OpenAPI, protected by HTTP Basic
+  (`MODERATION_ADMIN_TOKEN`) plus double-submit CSRF. It shows the report queue
+  and evidence snapshot, records reviewed/dismissed decisions and optional bans
+  in `moderation_actions`, and ends a banned session's active match. The
+  `scripts.moderation` CLI remains the fallback. No report text is rendered with
+  `innerHTML`.
+- **Turnstile.** Session creation accepts a Turnstile token; the server verifies
+  it with Cloudflare and fails closed when enabled. The site key is exposed only
+  through `/v1/config`. Locally optional, mandatory in production.
+- **Kill switches.** `FEATURE_CHAT_ENABLED`, `FEATURE_MATCHING_ENABLED`,
+  `FEATURE_CONNECTIONS_ENABLED`, `FEATURE_GAMES_ENABLED` are enforced in services
+  and reflected in `/v1/config` so the SPA hides an action it knows will fail.
+  End/report/block stay available when a surface is paused.
+- **Deploy hardening.** Production startup now fails closed on an insecure
+  cookie, non-HTTPS base URL, localhost origin, disabled/missing Turnstile, or an
+  empty moderation token. Docker image runs as non-root, runs migrations and the
+  idempotent legal seed, and has a liveness health check. Compose is documented
+  as the production template; `.env.example` stays local-first.
+- **Observability.** Dependency-free Prometheus text registry at `/metrics`
+  (Bearer token when `METRICS_TOKEN` is set), `/status` for status pages,
+  `/health/live` and `/health/ready`, request IDs, JSON logs, and an optional
+  lazy Sentry hook. No new required dependency.
+- **Backups and restore.** `ops/backup.ps1` writes a verified custom-format dump
+  and keeps a rolling window; `ops/restore-drill.ps1` restores into a scratch
+  database and checks migrations, policies and row counts. Both are documented
+  in `docs/RUNBOOK.md`.
+- **Playwright two-browser E2E.** Two isolated browser contexts match, chat,
+  play Connect 4, report and end against a disposable real API. CI is configured
+  to run the same test on Ubuntu Chromium.
+- **Load test.** `scripts/load_ws.py` drives real sessions/sockets through one
+  local API. Measured: 200 pairs/400 sockets and 250 pairs/500 sockets passed;
+  300 pairs/600 sockets failed with setup `ConnectTimeout` at 560/600 connected;
+  400 pairs/800 sockets failed with 658/800 connected. The local breaking point
+  is between 250 and 300 pairs (500–600 sockets) on the 8 GB Windows laptop; this
+  is not a production capacity promise. Method and numbers are in the runbook.
+- **Daily retention.** The API runs retention once per UTC day after
+  `RETENTION_SWEEP_HOUR_UTC` with a Redis claim, and `scripts.retention`
+  supports a manual run and a transactional `--dry-run`. Windows: 30-day
+  matches/messages, 180-day reports, 30-day ended sessions, 7-day Sparks.
+- **Legal version bump.** Terms, Privacy and Guidelines are now `1.1.0` and the
+  seed is idempotent (`--if-missing`), so a deploy cannot silently replace a
+  newer policy.
+- **Campus/city seed.** Documented as an operational checklist in
+  `docs/RUNBOOK.md`: one city and 2–3 campuses, 50+ real invited people, no fake
+  users or synthetic supply, then measure match rate/wait/report rate before
+  expanding.
+
+**Verified locally (2026-12-11):**
+
+- `ruff check app tests` clean.
+- **109 backend tests passed** against real Postgres `5434` + Redis `6380`.
+- `npm run build` passes.
+- Playwright two-browser E2E: **1 passed (31.9 s)**.
+- `alembic upgrade head` and `alembic check`: no new upgrade operations. A
+  known SQLAlchemy warning about the deliberate `matches`/`saved_connections`
+  cycle remains; it does not produce a migration diff.
+- Backup then restore drill passed: dump written, restored to
+  `chatter2_restore_drill`, verified 18 sessions, 14 matches, 27 messages,
+  1 report and 4 current policies.
+- No hosted production deploy was performed; the production guard and Compose
+  template were reviewed locally. Record that distinction before claiming a
+  launch.
+
+**Operational docs:** `docs/RUNBOOK.md` covers production settings, reverse
+proxy/TLS, health and metrics, moderation access, Sentry, retention, backup and
+restore, the E2E/load-test method, the breaking point, and the campus/city seed.
 
 ---
 
@@ -350,9 +444,14 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 ## Next (in order)
 
-1. Games (Connect 4, This or That, Would You Rather).
-2. Echoes wall (text, human review).
+1. Run the campus/city launch seed and watch match rate, wait, report rate and
+   retention for one cohort. Do not backfill with fake users.
+2. Echoes wall (text, human review) — the next product feature.
 3. Theme Studio + PWA/push.
+
+Do **not** start Pro, photos, voice notes, cosmetics, payments, age assurance,
+or the privacy center until retention and moderation are proven with real
+cohort data.
 
 ---
 

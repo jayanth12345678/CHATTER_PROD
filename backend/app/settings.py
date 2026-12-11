@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     message_rate_window_seconds: int = 10
     queue_join_rate_limit: int = 10
     queue_join_rate_window_seconds: int = 60
+    report_rate_limit: int = 5
+    report_rate_window_seconds: int = 3600
     match_disconnect_grace_seconds: int = 25
     queue_disconnect_grace_seconds: int = 15
     max_ws_frame_bytes: int = 16_384
@@ -69,8 +71,50 @@ class Settings(BaseSettings):
     connection_ring_rate_limit: int = 10
     connection_ring_rate_window_seconds: int = 60
 
+    # Launch kill switches. Safety actions (end/report/block) are never gated;
+    # only the surface named by the switch stops accepting new work.
+    feature_chat_enabled: bool = True
+    feature_matching_enabled: bool = True
+    feature_connections_enabled: bool = True
+    feature_games_enabled: bool = True
+
+    # Turnstile is opt-in locally and mandatory in production. The site key is
+    # public; the secret is only read from the environment.
+    turnstile_enabled: bool = False
+    turnstile_site_key: str = ""
+    turnstile_secret_key: str = ""
+
+    # Internal moderation dashboard. Basic-auth password only; an empty token
+    # disables the route entirely instead of exposing an unauthenticated queue.
+    moderation_admin_token: str = ""
+
+    # Prometheus text metrics. When a token is set the endpoint requires
+    # `Authorization: Bearer <token>`; otherwise it is local-only by deployment.
+    metrics_enabled: bool = True
+    metrics_token: str = ""
+
+    # Optional Sentry. The SDK is imported lazily so local/test runs need no DSN.
+    sentry_dsn: str = ""
+    sentry_traces_sample_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+
+    # Connect 4. Every move is server-authoritative; the turn timer prevents an
+    # abandoned board from blocking the chat forever.
+    game_turn_seconds: int = 120
+    game_invite_rate_limit: int = 6
+    game_invite_rate_window_seconds: int = 60
+    game_move_rate_limit: int = 60
+    game_move_rate_window_seconds: int = 60
+
+    # Retention. The API runs the job once per UTC day at the configured hour;
+    # the CLI remains available for manual runs and dry runs.
+    retention_enabled: bool = True
+    retention_sweep_hour_utc: int = Field(default=3, ge=0, le=23)
+    match_retention_days: int = 30
+    report_retention_days: int = 180
+    session_retention_days: int = 30
+
     legal_required_slugs: str = "terms,privacy,guidelines"
-    legal_seed_version: str = "1.0.0"
+    legal_seed_version: str = "1.1.0"
 
     frontend_dist_dir: str = "../frontend/dist"
 
@@ -86,6 +130,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+    @property
+    def is_test(self) -> bool:
+        return self.app_env == "test"
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -112,6 +160,50 @@ class Settings(BaseSettings):
     @property
     def frontend_dist_path(self) -> Path:
         return Path(self.frontend_dist_dir).expanduser().resolve()
+
+    @property
+    def turnstile_required(self) -> bool:
+        return self.turnstile_enabled
+
+    def validate_production(self) -> None:
+        """Fail closed on configurations that would quietly weaken the beta.
+
+        These are deployment mistakes, not product choices: an insecure cookie or
+        a localhost-only origin list in production would break the session or the
+        CSRF guard in a way that is hard to notice from logs. A disabled bot
+        check or missing moderation password would silently remove two launch
+        safety surfaces, so both are hard failures too.
+        """
+        if not self.is_production:
+            return
+        problems: list[str] = []
+        if not self.session_cookie_secure:
+            problems.append("SESSION_COOKIE_SECURE must be true in production")
+        if not self.app_base_url.startswith("https://"):
+            problems.append("APP_BASE_URL must be an https:// URL in production")
+        origins = self.cors_origin_list + self.ws_origin_list
+        local_origins = [
+            origin
+            for origin in origins
+            if "localhost" in origin or "127.0.0.1" in origin
+        ]
+        if local_origins:
+            problems.append("CORS/WS origins must not contain localhost in production")
+        non_https_origins = [
+            origin for origin in origins if not origin.startswith("https://")
+        ]
+        if non_https_origins:
+            problems.append("CORS/WS origins must use https:// in production")
+        if not self.turnstile_enabled:
+            problems.append("TURNSTILE_ENABLED must be true in production")
+        if not self.turnstile_secret_key:
+            problems.append("TURNSTILE_SECRET_KEY is required in production")
+        if not self.turnstile_site_key:
+            problems.append("TURNSTILE_SITE_KEY is required in production")
+        if not self.moderation_admin_token:
+            problems.append("MODERATION_ADMIN_TOKEN is required in production")
+        if problems:
+            raise RuntimeError("; ".join(problems))
 
 
 @lru_cache

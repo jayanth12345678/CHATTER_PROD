@@ -10,6 +10,8 @@ import type {
   EndedState,
   Envelope,
   ErrorPayload,
+  GameResultPayload,
+  GameView,
   KeepUiState,
   MatchContext,
   MatchPayload,
@@ -38,13 +40,14 @@ interface PartnerPresence {
 
 interface HelloAckPayload {
   server_time: string;
-  session: { display_name: string };
+  session: { display_name: string; id?: string };
   consent_current: boolean;
   active_match?: {
     match_id: string;
     started_at: string;
     partner: PartnerView;
     context?: MatchContext | null;
+    game?: GameView | null;
   } | null;
 }
 
@@ -102,6 +105,10 @@ export function useChatSocket({
   const [keepUi, setKeepUi] = useState<KeepUiState>({ status: "idle" });
   const [connectionReady, setConnectionReady] =
     useState<ConnectionReadyPayload | null>(null);
+  const [selfId, setSelfId] = useState<string | null>(null);
+  const [game, setGame] = useState<GameView | null>(null);
+  const [gameResult, setGameResult] = useState<GameResultPayload | null>(null);
+  const [gameError, setGameError] = useState<string | null>(null);
   const [presence, setPresence] = useState<PartnerPresence | null>(null);
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [error, setError] = useState<ChatError | null>(null);
@@ -201,6 +208,9 @@ export function useChatSocket({
     setSpark(null);
     setKeepUi({ status: "idle" });
     setError(null);
+    setGame(payload.game ?? null);
+    setGameResult(null);
+    setGameError(null);
     setPresence({ online: payload.partner.online });
     setPartnerTyping(false);
     setMessages((current) => {
@@ -235,6 +245,7 @@ export function useChatSocket({
         readyRef.current = true;
         updateConnection("open");
         attempts.current = 0;
+        setSelfId(payload.session.id ?? null);
         if (payload.active_match) {
           pendingJoin.current = false;
           const next: ChatMatch = {
@@ -246,10 +257,16 @@ export function useChatSocket({
           };
           matchRef.current = next;
           setMatch(next);
+          setGame(payload.active_match.game ?? null);
+          setGameResult(null);
+          setGameError(null);
           setPresence({ online: payload.active_match.partner.online });
         } else {
           setMatch(null);
           matchRef.current = null;
+          setGame(null);
+          setGameResult(null);
+          setGameError(null);
           if (pendingJoin.current) {
             sendFrame("queue.join");
           }
@@ -358,6 +375,9 @@ export function useChatSocket({
         setRating({ status: "idle", tags: [] });
         setPresence(null);
         setPartnerTyping(false);
+        setGame(null);
+        setGameResult(null);
+        setGameError(null);
         clearTypingTimers();
         setEnded({
           matchId: payload.match_id,
@@ -404,6 +424,16 @@ export function useChatSocket({
 
       if (frame.type === "connection.ready") {
         const payload = frame.payload as unknown as ConnectionReadyPayload;
+        // A Spark is created per match. Ignore a ready event from an older
+        // match so a rapid keep -> new-chat -> keep sequence cannot relabel
+        // the new Spark as connected.
+        if (
+          payload.match_id &&
+          matchRef.current &&
+          payload.match_id !== matchRef.current.matchId
+        ) {
+          return;
+        }
         setConnectionReady(payload);
         setSpark((current) => {
           if (!current) return current;
@@ -428,8 +458,32 @@ export function useChatSocket({
         return;
       }
 
+      if (
+        frame.type === "game.invited" ||
+        frame.type === "game.started" ||
+        frame.type === "game.state"
+      ) {
+        const payload = frame.payload as unknown as GameView;
+        setGame(payload);
+        setGameError(null);
+        if (frame.type !== "game.state") setGameResult(null);
+        return;
+      }
+
+      if (frame.type === "game.result") {
+        const payload = frame.payload as unknown as GameResultPayload;
+        setGame(payload);
+        setGameResult(payload);
+        setGameError(null);
+        return;
+      }
+
       if (frame.type === "error") {
         const payload = frame.payload as unknown as ErrorPayload;
+        if (payload.code?.startsWith("GAME_")) {
+          setGameError(payload.message ?? "That game action didn't work.");
+          return;
+        }
         const ratingError =
           payload.code === "RATING_NOT_ELIGIBLE" ||
           (payload.code === "RATE_LIMITED" &&
@@ -589,6 +643,9 @@ export function useChatSocket({
       setPartnerTyping(false);
       setError(null);
       setSearchStartedAt(null);
+      setGame(null);
+      setGameResult(null);
+      setGameError(null);
       return;
     }
 
@@ -665,6 +722,9 @@ export function useChatSocket({
     matchRef.current = null;
     setPresence(null);
     setPartnerTyping(false);
+    setGame(null);
+    setGameResult(null);
+    setGameError(null);
     clearTypingTimers();
     const now = new Date().toISOString();
     setSearchStartedAt((current) => current ?? now);
@@ -754,6 +814,46 @@ export function useChatSocket({
     if (!matchRef.current) return false;
     return sendFrame("chat.block", {});
   }, [sendFrame]);
+
+  const inviteGame = useCallback(() => {
+    if (!matchRef.current) return false;
+    setGameError(null);
+    return sendFrame("game.invite", { game: "connect4" });
+  }, [sendFrame]);
+
+  const acceptGame = useCallback(
+    (gameId: string) => {
+      setGameError(null);
+      return sendFrame("game.accept", { game_id: gameId });
+    },
+    [sendFrame],
+  );
+
+  const declineGame = useCallback(
+    (gameId: string) => {
+      setGameError(null);
+      return sendFrame("game.decline", { game_id: gameId });
+    },
+    [sendFrame],
+  );
+
+  const moveGame = useCallback(
+    (gameId: string, column: number) => {
+      setGameError(null);
+      return sendFrame("game.move", { game_id: gameId, column });
+    },
+    [sendFrame],
+  );
+
+  const leaveGame = useCallback(
+    (gameId: string) => {
+      setGameError(null);
+      return sendFrame("game.leave", { game_id: gameId });
+    },
+    [sendFrame],
+  );
+
+  const clearGameError = useCallback(() => setGameError(null), []);
 
   const rateChat = useCallback(
     (verdict: VibeVerdict, tags: string[]) => {
@@ -848,6 +948,10 @@ export function useChatSocket({
     spark,
     keepUi,
     connectionReady,
+    selfId,
+    game,
+    gameResult,
+    gameError,
     presence,
     partnerTyping,
     error,
@@ -860,6 +964,12 @@ export function useChatSocket({
     endChat,
     report,
     blockPartner,
+    inviteGame,
+    acceptGame,
+    declineGame,
+    moveGame,
+    leaveGame,
+    clearGameError,
     rateChat,
     keepSpark,
     resetSparkKeep,

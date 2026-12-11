@@ -15,6 +15,8 @@ from app.api.deps import CurrentSession, DbSession
 from app.schemas import (
     ConnectionKeepRequest,
     ConnectionKeepView,
+    ConnectionReportRequest,
+    ConnectionReportView,
     ConnectionRingView,
     ConnectionView,
 )
@@ -76,6 +78,34 @@ async def ring_connection(
     _no_store(response)
     match_id = await ConnectionService().ring(db, session, connection_id)
     return ConnectionRingView(match_id=match_id)
+
+
+@router.post(
+    "/{connection_id}/report", response_model=ConnectionReportView
+)
+async def report_connection(
+    connection_id: UUID,
+    payload: ConnectionReportRequest,
+    response: Response,
+    db: DbSession,
+    session: CurrentSession,
+) -> ConnectionReportView:
+    """Report or block a saved connection without an open chat.
+
+    A saved link is still a relationship with a person. Safety must be reachable
+    from the lobby even after the original conversation ended. The report uses
+    the latest room's evidence snapshot; a block also prevents future pairing.
+    """
+    _no_store(response)
+    state = await ConnectionService().report(
+        db,
+        session,
+        connection_id,
+        category=payload.category,
+        note=payload.note,
+        block=payload.block,
+    )
+    return ConnectionReportView(state=state)
 
 
 @router.delete("/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -25,13 +25,16 @@ import type {
 import { useSession } from "../../state/SessionContext";
 import { useToast } from "../../state/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
+import { usePublicConfig } from "../../hooks/usePublicConfig";
 import { LegalDialog } from "../LegalDocumentView";
 import { PreferenceFields } from "./PreferenceFields";
+import { TurnstileGate } from "./TurnstileGate";
 
 export function Onboarding() {
   useDocumentTitle("Start a chat — Chatter");
   const { requiredDocuments, createSession, refreshLegal } = useSession();
   const { push } = useToast();
+  const { config } = usePublicConfig();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -42,6 +45,12 @@ export function Onboarding() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [openDoc, setOpenDoc] = useState<LegalDocument | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileReset, setTurnstileReset] = useState(0);
+
+  const turnstileRequired = Boolean(
+    config?.turnstile_required && config.turnstile_site_key,
+  );
 
   const [catalog, setCatalog] = useState<VibeCatalog | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -99,6 +108,10 @@ export function Onboarding() {
       setFormError("The house rules are unavailable right now. Try again.");
       return;
     }
+    if (turnstileRequired && !turnstileToken) {
+      setFormError("Complete the human check before starting.");
+      return;
+    }
 
     setSubmitting(true);
     setFormError(null);
@@ -115,6 +128,7 @@ export function Onboarding() {
           slug: document.slug,
           version: document.version,
         })),
+        turnstile_token: turnstileToken ?? undefined,
         ...vibe,
         ...preferences,
       });
@@ -132,6 +146,14 @@ export function Onboarding() {
         await refreshLegal();
       } else {
         setFormError(messageFor(error));
+      }
+      if (
+        error instanceof ApiError &&
+        (error.code === "TURNSTILE_REQUIRED" ||
+          error.code === "TURNSTILE_FAILED")
+      ) {
+        setTurnstileToken(null);
+        setTurnstileReset((current) => current + 1);
       }
       setSubmitting(false);
     }
@@ -250,6 +272,17 @@ export function Onboarding() {
               </label>
             </div>
 
+            {turnstileRequired && config?.turnstile_site_key ? (
+              <TurnstileGate
+                siteKey={config.turnstile_site_key}
+                resetSignal={turnstileReset}
+                onToken={(token) => {
+                  setTurnstileToken(token);
+                  if (token) setFormError(null);
+                }}
+              />
+            ) : null}
+
             {formError ? (
               <p className="gate-error" role="alert">
                 {formError}
@@ -259,7 +292,11 @@ export function Onboarding() {
             <button
               type="submit"
               className="btn btn-primary btn-block btn-lg gate-quick-submit"
-              disabled={submitting || requiredDocuments.length === 0}
+              disabled={
+                submitting ||
+                requiredDocuments.length === 0 ||
+                (turnstileRequired && !turnstileToken)
+              }
             >
               {submitting ? "Opening the queue…" : "Start chatting"}
               {submitting ? null : <ArrowRight size={18} aria-hidden />}

@@ -1,6 +1,10 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+// The Playwright suite points Vite at its disposable API so a developer's
+// normal 8002 server is never touched.
+const apiTarget = process.env.CHATTER_API_PROXY ?? "http://127.0.0.1:8002";
+
 export default defineConfig({
   plugins: [react()],
   server: {
@@ -8,15 +12,15 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/v1": {
-        target: "http://127.0.0.1:8002",
+        target: apiTarget,
         changeOrigin: false,
       },
       "/health": {
-        target: "http://127.0.0.1:8002",
+        target: apiTarget,
         changeOrigin: false,
       },
       "/ws": {
-        target: "ws://127.0.0.1:8002",
+        target: apiTarget.replace(/^http/, "ws"),
         ws: true,
       },
     },

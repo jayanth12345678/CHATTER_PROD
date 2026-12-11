@@ -15,6 +15,7 @@ from app.db.session import get_session_factory
 from app.models.chat import Message
 from app.realtime.channels import publish, room_channel
 from app.realtime.envelope import encode
+from app.services.game_service import GameService
 from app.services.matchmaking_service import MatchSnapshot, MatchmakingService
 from app.services.rating_service import RatingService
 from app.settings import get_settings
@@ -219,6 +220,16 @@ class SessionConnection:
             await self.send_event("connection.ready", payload)
             return
 
+        if event in {"game.invited", "game.started", "game.state", "game.result"}:
+            # The board is server-authoritative and shared; the client only adds
+            # its own seat by comparing host/guest ids from hello.ack.
+            await self.send_event(event, payload)
+            return
+
+        if event == "session.banned":
+            await self.close(4007, "This session has been closed.")
+            return
+
         if event == "presence.update":
             await self.send_event(
                 "presence.update",
@@ -249,6 +260,17 @@ class SessionConnection:
     async def activate(self, snapshot: MatchSnapshot, *, resumed: bool) -> None:
         self.room_id = snapshot.match.id
         self.hub.join_room(self)
+        payload = snapshot.payload()
+        try:
+            async with get_session_factory()() as db:
+                game = await GameService(self.redis).open_for_match(
+                    db, snapshot.match.id
+                )
+        except Exception:
+            logger.warning("could not load open game for resume", exc_info=True)
+            game = None
+        if game is not None:
+            payload["game"] = game
         if resumed:
             await publish(
                 self.redis,
@@ -259,12 +281,12 @@ class SessionConnection:
                     "grace_seconds": self._settings.match_disconnect_grace_seconds,
                 },
             )
-            await self.send_event("match.resumed", snapshot.payload())
+            await self.send_event("match.resumed", payload)
         elif snapshot.match.connection_id is not None:
             # A saved connection opens a private room directly, without the queue.
-            await self.send_event("connection.matched", snapshot.payload())
+            await self.send_event("connection.matched", payload)
         else:
-            await self.send_event("queue.matched", snapshot.payload())
+            await self.send_event("queue.matched", payload)
 
     async def send_chat_message(self, message: Message) -> None:
         await self.send_event(

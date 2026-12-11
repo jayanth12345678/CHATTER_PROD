@@ -4,6 +4,7 @@ Anonymous 18+ 1:1 chat with a warm, Jellykit-inspired interface. This is the can
 product repo. Product and engineering plan: [`../blueprint`](../blueprint).
 
 **Status and next task:** [`docs/STATUS.md`](docs/STATUS.md) · [`../HANDOFF.md`](../HANDOFF.md).
+**Operations:** [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 ---
 
@@ -40,11 +41,17 @@ Vite serves `http://localhost:5173` and proxies `/v1` to the API.
 
 ### Whole app in Docker
 
+Copy `.env.example` to `.env` first (the Compose file requires
+`POSTGRES_PASSWORD`), then:
+
 ```powershell
 docker compose up -d --build
 ```
 
-Open `http://localhost:8002`.
+Open `http://localhost:8002`. The Compose file is the production-shaped stack; for
+a local all-in-one run keep `APP_ENV=development` as it is in `.env.example`.
+Production must set `APP_ENV=production` plus the Turnstile and moderation
+values described in [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 ---
 
@@ -60,10 +67,14 @@ cd backend
 
 cd ..\frontend
 npm run build
+npm run test:e2e:install
+npm run test:e2e
 ```
 
-The full pytest suite needs Postgres and Redis. If they are unavailable, run the unit tests and
-say which integration tests were skipped — never claim an unrun test passed.
+The full pytest and Playwright suites need Postgres and Redis. If they are unavailable, run the
+unit tests and say which integration tests were skipped — never claim an unrun test passed.
+Deploy, moderation, metrics, retention, backup/restore, and load-test steps live in
+[`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 ---
 

@@ -63,6 +63,11 @@ class SavedConnection(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         default=ConnectionStatus.PENDING,
         nullable=False,
     )
+    # The Spark that offered this link. The ready event carries it so the client
+    # can update the correct Spark even when two partners share a display name.
+    source_match_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("matches.id", ondelete="SET NULL"), index=True
+    )
     a_kept_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     b_kept_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

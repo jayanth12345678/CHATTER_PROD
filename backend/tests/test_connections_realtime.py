@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 
 import asyncpg
@@ -34,6 +35,7 @@ def open_socket(http, name: str) -> Socket:
     socket.send("hello", {"client_version": "1.0"})
     hello = socket.until("hello.ack")
     assert hello["payload"]["session"]["display_name"]
+    socket.hello = hello
     return socket
 
 
@@ -258,6 +260,95 @@ def test_report_freezes_the_connection_and_ringing_stops():
         blocked_ring = http_b.post(f"/v1/connections/{connection_id}/ring")
         assert blocked_ring.status_code == 409
         assert blocked_ring.json()["error"]["code"] == "CONNECTION_UNAVAILABLE"
+    finally:
+        for socket in (a, b):
+            if socket is not None:
+                socket.close()
+        http_a.close()
+        http_b.close()
+
+
+def test_lobby_report_freezes_without_an_open_room():
+    http_a, _ = make_session("LobbyReportA")
+    http_b, _ = make_session("LobbyReportB")
+    a = b = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        match_id = make_spark(a, b)
+        keep(http_a, match_id)
+        connection_id = keep(http_b, match_id).json()["connection_id"]
+        a.until("connection.ready")
+        b.until("connection.ready")
+
+        # Safety stays reachable from the shelf after the room ended.
+        response = http_a.post(
+            f"/v1/connections/{connection_id}/report",
+            json={
+                "category": "harassment",
+                "note": "shelf report",
+                "block": False,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["state"] == "reported"
+        assert http_a.get("/v1/connections").json() == []
+        assert http_b.get("/v1/connections").json() == []
+        assert http_a.get("/v1/sessions/me").json()["spark"] is None
+
+        evidence = asyncio.run(
+            fetchval(
+                "SELECT evidence FROM reports WHERE match_id = $1 "
+                "ORDER BY created_at DESC LIMIT 1",
+                match_id,
+            )
+        )
+        assert evidence is not None
+        if isinstance(evidence, str):
+            evidence = json.loads(evidence)
+        assert "messages" in evidence
+    finally:
+        for socket in (a, b):
+            if socket is not None:
+                socket.close()
+        http_a.close()
+        http_b.close()
+
+
+def test_lobby_block_severs_the_connection_and_blocks_the_partner():
+    http_a, _ = make_session("LobbyBlockA")
+    http_b, _ = make_session("LobbyBlockB")
+    a = b = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        match_id = make_spark(a, b)
+        keep(http_a, match_id)
+        kept_b = keep(http_b, match_id)
+        connection_id = kept_b.json()["connection_id"]
+        a.until("connection.ready")
+        b.until("connection.ready")
+
+        response = http_a.post(
+            f"/v1/connections/{connection_id}/report",
+            json={"category": "spam", "note": None, "block": True},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["state"] == "blocked"
+        assert http_a.get("/v1/connections").json() == []
+        assert http_b.get("/v1/connections").json() == []
+        assert asyncio.run(
+            fetchval(
+                "SELECT count(*) FROM saved_connections WHERE id = $1",
+                connection_id,
+            )
+        ) == 0
+        assert asyncio.run(
+            fetchval(
+                "SELECT count(*) FROM blocks WHERE blocker_session_id = $1",
+                uuid.UUID(a.hello["payload"]["session"]["id"]),
+            )
+        ) == 1
     finally:
         for socket in (a, b):
             if socket is not None:

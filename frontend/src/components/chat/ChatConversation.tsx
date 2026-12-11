@@ -3,6 +3,7 @@ import {
   Ban,
   DoorOpen,
   Flag,
+  Gamepad2,
   Link2,
   MoreHorizontal,
   ShieldCheck,
@@ -16,9 +17,15 @@ import {
   type KeyboardEvent,
 } from "react";
 import { formatDuration } from "../../lib/format";
-import type { ChatMatch, ChatMessage } from "../../lib/types";
+import type {
+  ChatMatch,
+  ChatMessage,
+  GameResultPayload,
+  GameView,
+} from "../../lib/types";
 import { useElapsedSeconds } from "../../hooks/useElapsedSeconds";
 import { Avatar } from "../Avatar";
+import { ConnectFourDialog, GameInviteBar } from "./ConnectFour";
 import { IcebreakerDeck } from "./IcebreakerDeck";
 import { PresenceNotice } from "./PresenceNotice";
 
@@ -30,6 +37,7 @@ export function ChatConversation({
   partnerTyping,
   presence,
   connected,
+  chatEnabled = true,
   initialDraft,
   onSend,
   onTyping,
@@ -38,12 +46,24 @@ export function ChatConversation({
   onReport,
   onBlock,
   onOpenSafety,
+  gamesEnabled,
+  selfId,
+  game,
+  gameResult,
+  gameError,
+  onInviteGame,
+  onAcceptGame,
+  onDeclineGame,
+  onMoveGame,
+  onLeaveGame,
+  onClearGameError,
 }: {
   match: ChatMatch;
   messages: ChatMessage[];
   partnerTyping: boolean;
   presence: { online: boolean; graceSeconds?: number } | null;
   connected: boolean;
+  chatEnabled?: boolean;
   initialDraft?: string;
   onSend: (body: string) => boolean;
   onTyping: () => void;
@@ -52,15 +72,55 @@ export function ChatConversation({
   onReport: () => void;
   onBlock: () => void;
   onOpenSafety: () => void;
+  gamesEnabled: boolean;
+  selfId: string | null;
+  game: GameView | null;
+  gameResult: GameResultPayload | null;
+  gameError: string | null;
+  onInviteGame: () => boolean;
+  onAcceptGame: (gameId: string) => boolean;
+  onDeclineGame: (gameId: string) => boolean;
+  onMoveGame: (gameId: string, column: number) => boolean;
+  onLeaveGame: (gameId: string) => boolean;
+  onClearGameError: () => void;
 }) {
   const [draft, setDraft] = useState(initialDraft ?? "");
   const [menuOpen, setMenuOpen] = useState(false);
   const [deckOpen, setDeckOpen] = useState(false);
+  const [gameOpen, setGameOpen] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const elapsed = useElapsedSeconds(match.startedAt);
   const partnerOnline = presence?.online ?? match.partner.online;
+  const liveGame = gamesEnabled ? game : null;
+  const openBoard = Boolean(liveGame && liveGame.status === "active");
+
+  useEffect(() => {
+    // Accepting the invite publishes game.started for both people; opening the
+    // board at that moment is the only automatic surface. A stale or finished
+    // board never appears over the chat without a deliberate tap.
+    if (openBoard) setGameOpen(true);
+  }, [openBoard, game?.game_id]);
+
+  const gameMenuLabel =
+    liveGame?.status === "active"
+      ? "Open Connect 4"
+      : liveGame?.status === "invited"
+        ? "Connect 4 invite"
+        : liveGame
+          ? "Connect 4 result"
+          : "Play Connect 4";
+
+  const chooseGame = () => {
+    setMenuOpen(false);
+    onClearGameError();
+    if (liveGame && liveGame.status !== "declined" && liveGame.status !== "abandoned") {
+      setGameOpen(true);
+      return;
+    }
+    onInviteGame();
+  };
 
   useEffect(() => {
     const log = logRef.current;
@@ -109,7 +169,7 @@ export function ChatConversation({
 
   const send = () => {
     const body = draft.trim();
-    if (!body || !connected) return;
+    if (!body || !connected || !chatEnabled) return;
     const sent = onSend(body);
     if (sent) {
       setDraft("");
@@ -218,6 +278,12 @@ export function ChatConversation({
                   <Ban size={15} aria-hidden />
                   Block {match.partner.display_name}
                 </button>
+                {gamesEnabled ? (
+                  <button type="button" role="menuitem" onClick={chooseGame}>
+                    <Gamepad2 size={15} aria-hidden />
+                    {gameMenuLabel}
+                  </button>
+                ) : null}
                 <span className="chat-menu-divider" aria-hidden />
                 <button
                   type="button"
@@ -241,6 +307,21 @@ export function ChatConversation({
         graceSeconds={presence?.graceSeconds}
         partnerName={match.partner.display_name}
       />
+
+      {gamesEnabled ? (
+        <GameInviteBar
+          game={liveGame}
+          selfId={selfId}
+          partnerName={match.partner.display_name}
+          onAccept={(gameId) => onAcceptGame(gameId)}
+          onDecline={(gameId) => onDeclineGame(gameId)}
+          onLeave={(gameId) => onLeaveGame(gameId)}
+          onOpen={() => {
+            onClearGameError();
+            setGameOpen(true);
+          }}
+        />
+      ) : null}
 
       <div
         className="message-scroll"
@@ -322,12 +403,15 @@ export function ChatConversation({
               if (!draft.trim()) onStopTyping();
             }}
             placeholder={
-              connected
-                ? `Message ${match.partner.display_name}…`
-                : "Waiting for the line to come back…"
+              !chatEnabled
+                ? "New messages are paused. You can still leave or report."
+                : connected
+                  ? `Message ${match.partner.display_name}…`
+                  : "Waiting for the line to come back…"
             }
             aria-label="Message"
             maxLength={MAX_MESSAGE}
+            disabled={!chatEnabled}
           />
           {draft.length > MAX_MESSAGE - 200 ? (
             <span className="composer-count">
@@ -347,7 +431,7 @@ export function ChatConversation({
         <button
           type="submit"
           className="composer-send"
-          disabled={!draft.trim() || !connected}
+          disabled={!draft.trim() || !connected || !chatEnabled}
           aria-label="Send message"
         >
           <ArrowUp size={20} aria-hidden />
@@ -359,6 +443,33 @@ export function ChatConversation({
         onClose={() => setDeckOpen(false)}
         onPick={usePrompt}
       />
+
+      {gamesEnabled ? (
+        <ConnectFourDialog
+          open={gameOpen}
+          game={liveGame}
+          result={gameResult}
+          selfId={selfId}
+          partnerName={match.partner.display_name}
+          error={gameError}
+          onMove={(gameId, column) => onMoveGame(gameId, column)}
+          onAccept={(gameId) => {
+            if (onAcceptGame(gameId)) setGameOpen(true);
+          }}
+          onDecline={(gameId) => {
+            onDeclineGame(gameId);
+            setGameOpen(false);
+          }}
+          onLeave={(gameId) => {
+            if (onLeaveGame(gameId)) setGameOpen(false);
+          }}
+          onInvite={() => {
+            onClearGameError();
+            onInviteGame();
+          }}
+          onClose={() => setGameOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

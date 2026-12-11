@@ -14,6 +14,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -128,10 +129,37 @@ class Report(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     category: Mapped[str] = mapped_column(String(24), nullable=False)
     note: Mapped[str | None] = mapped_column(Text)
     blocked_partner: Mapped[bool] = mapped_column(default=False, nullable=False)
+    # Last 20 messages copied at report time. The match itself is retained for 30
+    # days, but the safety record lives for 180; the snapshot keeps review
+    # possible after the conversation is gone.
+    evidence: Mapped[dict | None] = mapped_column(JSON)
     status: Mapped[ReportStatus] = mapped_column(
         _report_status_enum(), default=ReportStatus.OPEN, nullable=False
     )
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_by: Mapped[str | None] = mapped_column(String(80))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
+
+
+class ModerationAction(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+    """Append-only audit for every human decision on a report or session."""
+
+    __tablename__ = "moderation_actions"
+    __table_args__ = (
+        Index("ix_moderation_actions_report_id", "report_id"),
+        Index("ix_moderation_actions_created_at", "created_at"),
+    )
+
+    report_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="SET NULL")
+    )
+    actor: Mapped[str] = mapped_column(String(80), nullable=False)
+    action: Mapped[str] = mapped_column(String(40), nullable=False)
+    subject_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sessions.id", ondelete="SET NULL")
+    )
+    note: Mapped[str | None] = mapped_column(Text)
+
 
 
 class Block(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):

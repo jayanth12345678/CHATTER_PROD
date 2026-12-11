@@ -1,14 +1,28 @@
 name: chatter2
 
+# Production template. Put real values in an untracked .env file:
+#   APP_BASE_URL=https://chat.example.com
+#   CORS_ORIGINS=https://chat.example.com
+#   WS_ALLOWED_ORIGINS=https://chat.example.com
+#   POSTGRES_PASSWORD=<long random>
+#   MODERATION_ADMIN_TOKEN=<long random>
+#   TURNSTILE_ENABLED=true
+#   TURNSTILE_SITE_KEY=<public key>
+#   TURNSTILE_SECRET_KEY=<secret>
+# The API refuses to start in production with insecure cookies, localhost
+# origins, a non-HTTPS base URL, Turnstile disabled or no moderation token, so
+# misconfiguration fails loudly. For a local all-in-one container demo, point
+# APP_ENV at development and use the local .env.example values instead.
+
 services:
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-chatter}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chatter_dev_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-chatter2}
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +36,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "no", "--save", ""]
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -35,16 +49,28 @@ services:
       context: .
       dockerfile: Dockerfile
     environment:
-      APP_ENV: production
-      APP_BASE_URL: http://localhost:8002
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chatter}:${POSTGRES_PASSWORD:-chatter_dev_password}@postgres:5432/${POSTGRES_DB:-chatter2}
+      APP_ENV: ${APP_ENV:-production}
+      APP_BASE_URL: ${APP_BASE_URL:-https://chat.example.com}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-chatter}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-chatter2}
       REDIS_URL: redis://redis:6379/0
-      CORS_ORIGINS: http://localhost:8002
-      WS_ALLOWED_ORIGINS: http://localhost:8002
-      SESSION_COOKIE_SECURE: "false"
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://chat.example.com}
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-https://chat.example.com}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      SESSION_COOKIE_NAME: chatter_session
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-true}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      MODERATION_ADMIN_TOKEN: ${MODERATION_ADMIN_TOKEN:-}
+      METRICS_ENABLED: ${METRICS_ENABLED:-true}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0}
+      RETENTION_ENABLED: ${RETENTION_ENABLED:-true}
+      RETENTION_SWEEP_HOUR_UTC: ${RETENTION_SWEEP_HOUR_UTC:-3}
       FRONTEND_DIST_DIR: /app/static
     ports:
-      - "8002:8000"
+      - "127.0.0.1:8002:8000"
     depends_on:
       postgres:
         condition: service_healthy

@@ -12,6 +12,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp
 
+from app.core.metrics import metrics
 from app.settings import get_settings
 
 logger = logging.getLogger("chatter.http")
@@ -58,6 +59,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault(
             "Referrer-Policy", "strict-origin-when-cross-origin"
         )
+        settings = get_settings()
+        if settings.is_production and settings.session_cookie_secure:
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains",
+            )
         response.headers.setdefault(
             "Permissions-Policy",
             "camera=(), microphone=(), geolocation=(), payment=()",
@@ -72,10 +79,58 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "img-src 'self' data:; "
                 "font-src 'self'; "
                 "style-src 'self' 'unsafe-inline'; "
-                "script-src 'self'; "
-                "connect-src 'self' ws: wss:",
+                "script-src 'self' https://challenges.cloudflare.com; "
+                "frame-src https://challenges.cloudflare.com; "
+                "connect-src 'self' ws: wss: https://challenges.cloudflare.com",
             )
         return response
+
+
+class RequestMetricsMiddleware(BaseHTTPMiddleware):
+    """Low-cardinality request metrics, with the route template as the label."""
+
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        if request.url.path == "/metrics":
+            return await call_next(request)
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            metrics.inc(
+                "chatter_http_errors_total",
+                labels={"method": request.method, "path": _path_label(request)},
+            )
+            raise
+        duration = time.perf_counter() - started
+        labels = {
+            "method": request.method,
+            "path": _path_label(request),
+            "status": str(response.status_code),
+        }
+        metrics.inc("chatter_http_requests_total", labels=labels)
+        metrics.observe("chatter_http_request_seconds", duration, labels=labels)
+        if response.status_code >= 500:
+            metrics.inc(
+                "chatter_http_errors_total",
+                labels={"method": request.method, "path": _path_label(request)},
+            )
+        return response
+
+
+def _path_label(request: Request) -> str:
+    route = request.scope.get("route")
+    path = getattr(route, "path", None)
+    if isinstance(path, str) and path:
+        return path
+    raw = request.url.path
+    if raw.startswith("/assets/"):
+        return "/assets/*"
+    return raw
+
 
 
 class OriginGuardMiddleware(BaseHTTPMiddleware):

@@ -6,6 +6,7 @@ import type {
   LegalBundle,
   LegalDocument,
   MatchPreferences,
+  PublicConfig,
   PublicStats,
   SavedConnection,
   SessionCreateInput,
@@ -105,6 +106,10 @@ export const api = {
     return request<LegalBundle>("/v1/legal");
   },
 
+  config(): Promise<PublicConfig> {
+    return request<PublicConfig>("/v1/config");
+  },
+
   legalDocument(slug: string): Promise<LegalDocument> {
     return request<LegalDocument>(`/v1/legal/${encodeURIComponent(slug)}`);
   },
@@ -167,6 +172,16 @@ export const api = {
     return request<void>(
       `/v1/connections/${encodeURIComponent(connectionId)}`,
       { method: "DELETE" },
+    );
+  },
+
+  reportConnection(
+    connectionId: string,
+    input: { category: string; note: string | null; block: boolean },
+  ): Promise<{ state: "reported" | "blocked" }> {
+    return request<{ state: "reported" | "blocked" }>(
+      `/v1/connections/${encodeURIComponent(connectionId)}/report`,
+      { method: "POST", body: JSON.stringify(input) },
     );
   },
 

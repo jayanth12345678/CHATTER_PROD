@@ -31,6 +31,8 @@ TEST_DATABASE_URL = os.environ.get(
 TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:6380/15")
 API_PORT = int(os.environ.get("TEST_API_PORT", "8012"))
 BASE_URL = f"http://127.0.0.1:{API_PORT}"
+TEST_MODERATION_TOKEN = "moderator-test-token"
+TEST_METRICS_TOKEN = "metrics-test-token"
 
 
 def _server_env() -> dict[str, str]:
@@ -55,6 +57,8 @@ def _server_env() -> dict[str, str]:
             "VIBE_RATING_MIN_SECONDS": "0",
             "VIBE_RATING_MIN_MESSAGES": "1",
             "VIBE_RATING_MIN_SESSION_AGE_SECONDS": "0",
+            "MODERATION_ADMIN_TOKEN": TEST_MODERATION_TOKEN,
+            "METRICS_TOKEN": TEST_METRICS_TOKEN,
         }
     )
     return env

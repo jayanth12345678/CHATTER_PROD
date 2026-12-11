@@ -9,9 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.core.security import validate_display_name
 from app.models.enums import (
     SAFE_LANE_GENDERS,
+    GameStatus,
+    GameType,
     InterestSlug,
     MatchGender,
     ReportCategory,
+    ReportStatus,
     VibeIntent,
     VibeMood,
     VibeStamp,
@@ -74,6 +77,9 @@ class SessionCreateRequest(BaseModel):
     age_confirmed: bool
     guidelines_accepted: bool
     accepted: list[Acceptance] = Field(min_length=1, max_length=12)
+    # Optional when Turnstile is disabled; required and verified server-side when
+    # enabled. Never logged.
+    turnstile_token: str | None = Field(default=None, max_length=2048)
     interests: list[InterestSlug] = Field(default_factory=list, max_length=5)
     intent: VibeIntent | None = None
     mood: VibeMood | None = None
@@ -271,6 +277,18 @@ class ConnectionRingView(BaseModel):
     match_id: UUID
 
 
+class ConnectionReportRequest(BaseModel):
+    """A report from the lobby shelf, where there may not be an open room."""
+
+    category: ReportCategory
+    note: str | None = Field(default=None, max_length=500)
+    block: bool = False
+
+
+class ConnectionReportView(BaseModel):
+    state: Literal["reported", "blocked"]
+
+
 class PartnerView(BaseModel):
     display_name: str
     online: bool
@@ -307,6 +325,37 @@ class PublicStats(BaseModel):
     queued_count: int
     matches_today: int
     server_time: datetime
+
+
+class FeatureFlags(BaseModel):
+    chat: bool
+    matching: bool
+    connections: bool
+    games: bool
+
+
+class PublicConfig(BaseModel):
+    """Runtime switches the SPA needs before it renders an action.
+
+    The server still enforces every flag; this is only so the UI does not offer a
+    button that is guaranteed to fail.
+    """
+
+    features: FeatureFlags
+    turnstile_required: bool
+    turnstile_site_key: str | None = None
+    legal_version: str
+    server_time: datetime
+
+
+class PublicStatus(BaseModel):
+    status: Literal["ok", "degraded"]
+    service: str
+    version: str
+    started_at: datetime
+    uptime_seconds: int
+    server_time: datetime
+    features: FeatureFlags
 
 
 class IcebreakerPrompt(BaseModel):
@@ -376,6 +425,84 @@ class VibeRatePayload(BaseModel):
         return unique
 
 
+class GameInvitePayload(BaseModel):
+    game: GameType = GameType.CONNECT4
+
+
+class GameIdPayload(BaseModel):
+    game_id: UUID
+
+
+class GameMovePayload(BaseModel):
+    """A column is the only move a client can make. It never sends a board."""
+
+    game_id: UUID
+    column: int = Field(strict=True, ge=0, le=6)
+
+
+class GameView(BaseModel):
+    """Authoritative board state. Cells are 0 empty, 1 host, 2 guest."""
+
+    game_id: UUID
+    game: GameType
+    status: GameStatus
+    board: list[int]
+    moves: int
+    host_session_id: UUID
+    guest_session_id: UUID
+    turn_session_id: UUID | None
+    winner_session_id: UUID | None
+    turn_deadline_at: datetime | None
+    started_at: datetime | None
+    ended_at: datetime | None
+
+
+class ModerationReportView(BaseModel):
+    """A safety queue item. Names are snapshots; ids remain for enforcement."""
+
+    id: UUID
+    created_at: datetime
+    status: ReportStatus
+    category: str
+    note: str | None
+    blocked_partner: bool
+    match_id: UUID | None
+    reporter_session_id: UUID | None
+    reported_session_id: UUID | None
+    reporter_name: str | None
+    reported_name: str | None
+    evidence: dict[str, Any] | None
+
+
+class ModerationQueueView(BaseModel):
+    reports: list[ModerationReportView]
+    open_count: int
+    server_time: datetime
+
+
+class ModerationResolveRequest(BaseModel):
+    action: Literal["reviewed", "dismissed"]
+    note: str | None = Field(default=None, max_length=1000)
+    ban: bool = False
+
+
+class ModerationActionView(BaseModel):
+    id: UUID
+    created_at: datetime
+    actor: str
+    action: str
+    report_id: UUID | None
+    subject_session_id: UUID | None
+    note: str | None
+
+
+class ModerationResolvedView(BaseModel):
+    report_id: UUID
+    status: ReportStatus
+    banned_session_id: UUID | None
+    action: ModerationActionView
+
+
 class RatedView(BaseModel):
     """The writer's own confirmation. The partner never receives this shape."""
 
@@ -396,6 +523,11 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "chat.report": ReportPayload,
     "chat.block": EmptyPayload,
     "vibe.rate": VibeRatePayload,
+    "game.invite": GameInvitePayload,
+    "game.accept": GameIdPayload,
+    "game.decline": GameIdPayload,
+    "game.move": GameMovePayload,
+    "game.leave": GameIdPayload,
 }
 
 ACKED_EVENTS = frozenset(
@@ -407,5 +539,10 @@ ACKED_EVENTS = frozenset(
         "chat.report",
         "chat.block",
         "vibe.rate",
+        "game.invite",
+        "game.accept",
+        "game.decline",
+        "game.move",
+        "game.leave",
     }
 )

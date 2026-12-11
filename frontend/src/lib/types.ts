@@ -146,6 +146,48 @@ export interface PublicStats {
   server_time: string;
 }
 
+export interface FeatureFlags {
+  chat: boolean;
+  matching: boolean;
+  connections: boolean;
+  games: boolean;
+}
+
+export interface PublicConfig {
+  features: FeatureFlags;
+  turnstile_required: boolean;
+  turnstile_site_key?: string | null;
+  legal_version: string;
+  server_time: string;
+}
+
+export type GameStatus =
+  | "invited"
+  | "active"
+  | "won"
+  | "draw"
+  | "declined"
+  | "abandoned";
+
+export interface GameView {
+  game_id: string;
+  game: "connect4";
+  status: GameStatus;
+  board: number[];
+  moves: number;
+  host_session_id: string;
+  guest_session_id: string;
+  turn_session_id: string | null;
+  winner_session_id: string | null;
+  turn_deadline_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+}
+
+export interface GameResultPayload extends GameView {
+  reason: "finished" | "declined" | "left" | "timeout" | "expired" | "error";
+}
+
 export type IcebreakerTone = "cozy" | "playful" | "deep";
 
 export interface IcebreakerPrompt {
@@ -165,6 +207,7 @@ export interface SessionCreateInput {
   age_confirmed: boolean;
   guidelines_accepted: boolean;
   accepted: Acceptance[];
+  turnstile_token?: string;
   interests?: string[];
   intent?: string;
   mood?: string;
@@ -200,6 +243,7 @@ export interface MatchPayload {
   partner: PartnerView;
   context?: MatchContext | null;
   messages: ApiMessage[];
+  game?: GameView | null;
 }
 
 export interface QueueJoinedPayload {
@@ -257,6 +301,7 @@ export interface SparkCreatedPayload {
 
 export interface ConnectionReadyPayload {
   connection_id: string;
+  match_id?: string | null;
   partner: { display_name: string };
 }
 

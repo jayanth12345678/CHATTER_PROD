@@ -36,6 +36,7 @@ from app.services.disconnect_grace import (
     schedule_disconnect_check,
     schedule_queue_disconnect_check,
 )
+from app.services.game_service import GameService
 from app.services.legal_service import LegalService
 from app.services.matchmaking_service import MatchmakingService
 from app.services.presence_service import PresenceService
@@ -111,11 +112,19 @@ async def _send_hello(connection: SessionConnection, session: AnonymousSession) 
             "partner": snapshot.partner_payload(),
             "context": snapshot.context_payload(),
         }
+        game = await GameService(connection.redis).open_for_match(
+            db, snapshot.match.id
+        )
+        if game is not None:
+            active["game"] = game
     await connection.send_event(
         "hello.ack",
         {
             "server_time": now_utc(),
-            "session": {"display_name": session.display_name},
+            "session": {
+                "display_name": session.display_name,
+                "id": session.id,
+            },
             "consent_current": consent_current,
             "active_match": active,
         },
@@ -155,8 +164,28 @@ async def _dispatch(
     matchmaking = MatchmakingService()
     chat = ChatService(redis)
     ratings = RatingService(redis)
+    games = GameService(redis)
+    settings = get_settings()
 
     try:
+        if event_type == "queue.join" and not settings.feature_matching_enabled:
+            raise AppError(
+                "FEATURE_DISABLED",
+                "Matching is paused for a moment. Try again shortly.",
+                status_code=503,
+                retryable=True,
+            )
+        if (
+            event_type in {"chat.message", "chat.typing"}
+            and not settings.feature_chat_enabled
+        ):
+            raise AppError(
+                "FEATURE_DISABLED",
+                "New messages are paused for a moment. You can still leave or report.",
+                status_code=503,
+                retryable=True,
+            )
+
         if event_type == "ping":
             try:
                 refreshed = await presence.heartbeat(
@@ -325,6 +354,29 @@ async def _dispatch(
                     "expires_at": note.spark.expires_at,
                 }
             await connection.send_event("vibe.rated", rated)
+            return True
+
+        if event_type == "game.invite":
+            async with get_session_factory()() as db:
+                await games.invite(db, session)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type in {"game.accept", "game.decline", "game.leave"}:
+            async with get_session_factory()() as db:
+                if event_type == "game.accept":
+                    await games.accept(db, session, payload.game_id)
+                elif event_type == "game.decline":
+                    await games.decline(db, session, payload.game_id)
+                else:
+                    await games.leave(db, session, payload.game_id)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.move":
+            async with get_session_factory()() as db:
+                await games.move(db, session, payload.game_id, payload.column)
+            await connection.send_ack(client_seq, event_type)
             return True
 
         await connection.send_error(

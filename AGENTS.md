@@ -82,10 +82,14 @@ docs/             PROTOCOL.md, STATUS.md
 ## Current product state
 
 Done: consent/legal, anonymous session, realtime chat, matchmaking, presence, reconnect,
-reports/blocks, themes, onboarding, Conversation Deck icebreakers.
+reports/blocks, themes, onboarding, Conversation Deck icebreakers, vibe/interest
+onboarding, matching compatibility, gender preference + safe lane, positive stamps/Spark,
+connections/streaks, Connect 4, moderation dashboard, Turnstile, kill switches,
+observability, backups/restore, two-browser E2E, daily retention.
 
-Next: vibe/interest onboarding, matching compatibility,
-gender preference + safe lane, positive stamps/Spark, connections/streaks, games, Echoes.
+Next: campus/city launch seed, Echoes wall, Theme Studio/PWA/push. Do not start Pro,
+photos, voice, payments, age assurance, or the privacy center until retention and
+moderation are proven with real cohort data. Operations live in `docs/RUNBOOK.md`.
 
 See `../blueprint/10-roadmap.md` for phases and `../blueprint/11-cost-tiers.md` for what may
 be deployed before revenue.

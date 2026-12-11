@@ -17,6 +17,8 @@ from app.api.routes import (
     health,
     icebreakers,
     legal,
+    moderation_dashboard,
+    observability,
     presence,
     sessions,
     vibes,
@@ -27,8 +29,11 @@ from app.core.logging import configure_logging
 from app.core.middleware import (
     OriginGuardMiddleware,
     RequestContextMiddleware,
+    RequestMetricsMiddleware,
     SecurityHeadersMiddleware,
 )
+from app.core.observability import init_error_reporting
+from app.core.security import now_utc
 from app.core.static import SPAStaticFiles
 from app.db.redis import close_redis, get_pubsub_redis
 from app.db.session import dispose_engine
@@ -39,10 +44,11 @@ from app.settings import get_settings
 configure_logging()
 logger = logging.getLogger("chatter.app")
 
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    init_error_reporting()
+    app.state.started_at = now_utc()
     hub = PubSubHub(get_pubsub_redis())
     app.state.hub = hub
     await hub.start()
@@ -67,6 +73,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    settings.validate_production()
     docs_enabled = not settings.is_production
 
     app = FastAPI(
@@ -160,8 +167,9 @@ def create_app() -> FastAPI:
             },
         )
 
-    # Outer to inner: CORS -> origin guard -> request context -> security headers.
+    # Outer to inner: CORS -> origin guard -> request context -> metrics -> security headers.
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(RequestMetricsMiddleware)
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(OriginGuardMiddleware)
     app.add_middleware(
@@ -173,8 +181,17 @@ def create_app() -> FastAPI:
         expose_headers=["x-request-id"],
         max_age=600,
     )
+    if settings.trust_proxy_headers:
+        # TLS usually terminates at nginx/Caddy/Cloudflare. Trusting forwarded
+        # headers is opt-in because it is spoofable when the app is exposed
+        # directly; the compose template binds the API to loopback.
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
 
     app.include_router(health.router)
+    app.include_router(observability.router)
+    app.include_router(moderation_dashboard.router)
     app.include_router(icebreakers.router)
     app.include_router(legal.router)
     app.include_router(presence.router)

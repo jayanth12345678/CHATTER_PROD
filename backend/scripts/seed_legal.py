@@ -35,28 +35,41 @@ async def seed(*, if_missing: bool) -> int:
         current = await LegalRepository(db).list_current()
         current_by_slug = {document.slug: document for document in current}
         required = set(get_settings().required_legal_slugs)
+        shipped = {
+            raw["slug"]: LegalPublishInput.model_validate(raw) for raw in LEGAL_CONTENT
+        }
 
-        if if_missing and required.issubset(current_by_slug):
-            logger.info("legal documents already present; nothing to do")
+        # `--if-missing` is the container bootstrap: it skips work only when every
+        # shipped version is already current. A version bump in this file therefore
+        # reaches an existing deployment on the next restart instead of being
+        # silently ignored because the slug already existed.
+        if if_missing and all(
+            slug in current_by_slug
+            and current_by_slug[slug].version == document.version
+            for slug, document in shipped.items()
+        ):
+            logger.info("shipped legal versions are already current; nothing to do")
             return 0
 
-        for raw in LEGAL_CONTENT:
-            document = LegalPublishInput.model_validate(raw)
-            existing = current_by_slug.get(document.slug)
-            if if_missing and existing is not None:
-                continue
-            repo = LegalRepository(db)
-            if await repo.version_exists(document.slug, document.version):
+        for slug, document in shipped.items():
+            existing = current_by_slug.get(slug)
+            if existing is not None and existing.version == document.version:
                 logger.info(
-                    "version already published; skipping",
-                    extra={"event": f"{document.slug}@{document.version}"},
+                    "version already current; skipping",
+                    extra={"event": f"{slug}@{document.version}"},
+                )
+                continue
+            if await LegalRepository(db).version_exists(slug, document.version):
+                logger.info(
+                    "version already published in history; leaving the current version in place",
+                    extra={"event": f"{slug}@{document.version}"},
                 )
                 continue
             await LegalService().publish(db, document)
             published += 1
             logger.info(
                 "published legal document",
-                extra={"event": f"{document.slug}@{document.version}"},
+                extra={"event": f"{slug}@{document.version}"},
             )
 
         if published == 0:

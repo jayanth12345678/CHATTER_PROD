@@ -9,8 +9,10 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import now_utc
 from app.models.chat import Match
 from app.realtime.channels import ended_event, publish, room_channel
+from app.repositories.games import GameRepository
 from app.repositories.matches import MatchRepository
 from app.services.presence_service import QUEUE_KEY, PresenceService
 
@@ -35,6 +37,9 @@ class MatchLifecycle:
         )
         if not ended:
             return False
+        await GameRepository(db).abandon_active_for_match(
+            match.id, ended_at=match.ended_at or now_utc()
+        )
         await db.commit()
 
         try:

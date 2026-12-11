@@ -6,6 +6,7 @@ import { ChatConversation } from "../components/chat/ChatConversation";
 import { ChatSidebar } from "../components/chat/ChatSidebar";
 import { ConfirmDialog } from "../components/chat/ConfirmDialog";
 import { ConnectionBanner } from "../components/chat/ConnectionBanner";
+import { ConnectionSafetyDialog } from "../components/chat/ConnectionSafetyDialog";
 import { Lobby } from "../components/chat/Lobby";
 import { ReportDialog } from "../components/chat/ReportDialog";
 import { Searching } from "../components/chat/Searching";
@@ -14,6 +15,7 @@ import { Onboarding } from "../components/consent/Onboarding";
 import { ErrorPanel, PageLoader } from "../components/Feedback";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useChatSocket, type ChatSocket } from "../hooks/useChatSocket";
+import { usePublicConfig } from "../hooks/usePublicConfig";
 import { api, messageFor } from "../lib/api";
 import type {
   ConnectionState,
@@ -190,11 +192,13 @@ function ChatRoom({
   );
   const navigate = useNavigate();
   const { rename, updatePreferences, logout, refreshSession } = useSession();
+  const { features } = usePublicConfig();
   const { push } = useToast();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [railOpen, setRailOpen] = useState(false);
   const [ringingId, setRingingId] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<SavedConnection | null>(null);
+  const [safetyTarget, setSafetyTarget] = useState<SavedConnection | null>(null);
   const [withdrawTarget, setWithdrawTarget] = useState<SparkNotice | null>(null);
 
   // Presence is best-effort and only refreshed on session reads. While the
@@ -231,6 +235,8 @@ function ChatRoom({
   useEffect(() => {
     if (!socket.match) {
       setDialog((current) => (current === "logout" ? current : null));
+    } else {
+      setSafetyTarget(null);
     }
   }, [socket.match]);
 
@@ -343,6 +349,9 @@ function ChatRoom({
       await api.ringConnection(connectionId);
     } catch (error) {
       push(messageFor(error), "error");
+      // Ring can fail because the other person just went away. Refresh the
+      // shelf instead of leaving a stale "Ring" button that keeps failing.
+      await refreshSession();
     } finally {
       setRingingId(null);
     }
@@ -355,6 +364,31 @@ function ChatRoom({
     try {
       await api.removeConnection(target.id);
       push(`${target.partner_name} was removed from your connections.`, "info");
+      await refreshSession();
+    } catch (error) {
+      push(messageFor(error), "error");
+    }
+  };
+
+  const submitConnectionSafety = async (
+    connection: SavedConnection,
+    category: ReportCategory,
+    note: string,
+    block: boolean,
+  ) => {
+    setSafetyTarget(null);
+    try {
+      const result = await api.reportConnection(connection.id, {
+        category,
+        note: note.trim() ? note.trim() : null,
+        block,
+      });
+      push(
+        result.state === "blocked"
+          ? `${connection.partner_name} was blocked and the connection was removed.`
+          : `Report sent. The connection with ${connection.partner_name} is frozen.`,
+        result.state === "blocked" ? "info" : "success",
+      );
       await refreshSession();
     } catch (error) {
       push(messageFor(error), "error");
@@ -454,6 +488,7 @@ function ChatRoom({
                   partnerTyping={socket.partnerTyping}
                   presence={socket.presence}
                   connected={socket.connection === "open"}
+                  chatEnabled={features.chat}
                   initialDraft={initialPrompt}
                   onSend={socket.sendMessage}
                   onTyping={socket.notifyTyping}
@@ -462,6 +497,17 @@ function ChatRoom({
                   onReport={openReport}
                   onBlock={openBlock}
                   onOpenSafety={() => setRailOpen(true)}
+                  gamesEnabled={features.games}
+                  selfId={socket.selfId}
+                  game={socket.game}
+                  gameResult={socket.gameResult}
+                  gameError={socket.gameError}
+                  onInviteGame={socket.inviteGame}
+                  onAcceptGame={socket.acceptGame}
+                  onDeclineGame={socket.declineGame}
+                  onMoveGame={socket.moveGame}
+                  onLeaveGame={socket.leaveGame}
+                  onClearGameError={socket.clearGameError}
                 />
               ) : (
                 <div className="stage-scroll">
@@ -502,9 +548,12 @@ function ChatRoom({
                       connections={connections}
                       ringingId={ringingId}
                       keepingSpark={socket.keepUi.status === "sending"}
+                      matchingEnabled={features.matching}
+                      connectionsEnabled={features.connections}
                       onKeep={(matchId) => void keepSpark(matchId)}
                       onRing={(connectionId) => void ringConnection(connectionId)}
                       onRemove={setRemoveTarget}
+                      onSafety={setSafetyTarget}
                       onWithdraw={
                         sparkNotice?.connectionId
                           ? () => setWithdrawTarget(sparkNotice)
@@ -599,6 +648,14 @@ function ChatRoom({
         tone="danger"
         onConfirm={() => void removeConnection()}
         onClose={() => setRemoveTarget(null)}
+      />
+
+      <ConnectionSafetyDialog
+        connection={safetyTarget}
+        onClose={() => setSafetyTarget(null)}
+        onSubmit={(connection, category, note, block) =>
+          void submitConnectionSafety(connection, category, note, block)
+        }
       />
 
       <ConfirmDialog

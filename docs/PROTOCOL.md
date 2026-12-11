@@ -64,6 +64,11 @@ Rules:
 | `chat.report` | `{"category":"...", "note":"...", "block":true\|false}` | yes | Ends the match, saves a moderation report, optionally blocks. |
 | `chat.block` | `{}` | yes | Ends the match and blocks the partner from future pairing. |
 | `vibe.rate` | `{"match_id":"uuid", "verdict":"would"\|"unsure"\|"no", "tags":["funny","kind"]}` | yes | Post-chat note. `tags` is optional, 0–2 curated slugs. Idempotent per match. |
+| `game.invite` | `{"game":"connect4"}` | yes | Offers Connect 4 inside the active chat. One open invite/board per match. |
+| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board with the host to move. |
+| `game.decline` | `{"game_id":"uuid"}` | yes | Only the invited guest; closes the invite without touching the chat. |
+| `game.move` | `{"game_id":"uuid", "column":0}` | yes | Column 0–6. The server owns the board, turn order and win detection. |
+| `game.leave` | `{"game_id":"uuid"}` | yes | Either participant closes the open invite or board. |
 
 ### Report categories
 
@@ -74,8 +79,8 @@ Rules:
 
 | Event | Payload | Notes |
 |---|---|---|
-| `hello.ack` | `{server_time, session:{display_name}, consent_current, active_match?}` | Sent after a valid `hello`. `active_match` is a snapshot when a match survived a disconnect. If there is no active match but the session is still waiting in the queue, a `queue.joined` event follows. |
-| `match.resumed` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...]}` | Sent right after `hello.ack` when the session had an active match. Messages are the last 50, oldest first. |
+| `hello.ack` | `{server_time, session:{display_name,id}, consent_current, active_match?}` | Sent after a valid `hello`. `active_match` is a snapshot when a match survived a disconnect and includes `game?` when a board is still open. If there is no active match but the session is still waiting in the queue, a `queue.joined` event follows. |
+| `match.resumed` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...], game?}` | Sent right after `hello.ack` when the session had an active match. Messages are the last 50, oldest first. `game` is present when a Connect 4 invite or board is still open. |
 | `pong` | `{server_time}` | Reply to `ping`. |
 | `ack` | `{for, accepted, server_ts}` | Echo of the client seq. |
 | `queue.joined` | `{position, queued_at, online_count}` | Sent in reply to `queue.join` when no partner was found yet, or after `hello.ack` when a reconnect found the session still waiting in the queue. |
@@ -87,10 +92,37 @@ Rules:
 | `chat.ended` | `{match_id, reason, by, ended_at, rating_eligible, rating_reason?, from_connection?}` | `reason`: `left`, `partner_lost`, `reported`, `blocked`, `timeout`, `shutdown`. `by`: `you`, `stranger`, or `system`. `from_connection` is `true` for a room opened by a saved connection. |
 | `vibe.rated` | `{match_id, verdict, tags, already_rated, spark?}` | Confirms the sender's own note. `spark` is present only when this note completed a mutual yes. |
 | `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
-| `connection.ready` | `{connection_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. |
+| `connection.ready` | `{connection_id, match_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. `match_id` is the Spark's source match. |
+| `game.invited` | `GameView` | A fresh invite. Both people receive it; the guest can accept or decline. |
+| `game.started` | `GameView` | The guest accepted. Both people receive the same authoritative board. |
+| `game.state` | `GameView` | A move was accepted. Both people receive the new board and next turn. |
+| `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The board closed. The conversation continues. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
 | `error` | `{code, message, retryable, for_seq?, retry_after_ms?}` | Never closes unless documented. |
 | `session.replaced` | `{replaced_by, connection_id}` | Internal pub/sub event. The stale socket closes `4005`. New sockets ignore it. |
+
+### GameView
+
+```json
+{
+  "game_id": "uuid",
+  "game": "connect4",
+  "status": "active",
+  "board": [0, 0, 0, 0, 0, 0, 0],
+  "moves": 0,
+  "host_session_id": "uuid",
+  "guest_session_id": "uuid",
+  "turn_session_id": "uuid",
+  "winner_session_id": null,
+  "turn_deadline_at": "2026-12-11T18:00:00Z",
+  "started_at": "2026-12-11T17:58:00Z",
+  "ended_at": null
+}
+```
+
+`board` is 42 integers, row-major from the bottom row: index `row * 7 + column`,
+`0` empty, `1` host, `2` guest. `status` is `invited`, `active`, `won`, `draw`,
+`declined` or `abandoned`. The client never sends a board or a winner.
 
 ### Partner object
 
@@ -217,6 +249,15 @@ render immediately and are replaced when the server echo arrives.
 | `PARTNER_BUSY` | yes | Ring: the partner is already in another chat. |
 | `PARTNER_AWAY` | yes | Ring: the partner is not online. |
 | `SOCKET_REQUIRED` | yes | Ring or matching needs a live socket. |
+| `FEATURE_DISABLED` | yes | The server paused this surface; other surfaces still work. |
+| `GAME_ALREADY_OPEN` | no | One invite or board is already open in this chat. |
+| `GAME_NOT_FOUND` | no | Board missing or not part of this session's match. |
+| `GAME_NOT_YOURS` | no | Only the invited guest can accept or decline. |
+| `GAME_NOT_YOUR_TURN` | no | The other player is to move. |
+| `GAME_COLUMN_FULL` | no | That column has no empty cell. |
+| `GAME_TIMED_OUT` | no | The turn deadline passed; the board closed. |
+| `GAME_EXPIRED` | no | The invite window passed; ask again. |
+| `GAME_UNAVAILABLE` | no | The board is finished, closed, or the chat ended. |
 | `FORBIDDEN` | no | Not a participant in that match. |
 | `INTERNAL` | yes | Unexpected server error. |
 | `SERVICE_UNAVAILABLE` | yes | Redis or the database is unavailable. |
@@ -312,14 +353,35 @@ streak never affects matching, safety, or access, and the UI never shows guilt c
 
 - A report freezes the connection: it disappears from both shelves, cannot be rung,
   and the Spark offer is spent. The reported person is not shown the reporter's receipt
-  and is never told that a report happened.
+  and is never told that a report happened. `POST /v1/connections/{id}/report` with
+  `{category, note?, block}` performs this from the lobby; `block:true` severs the link.
 - A block deletes the connection row outright.
 - Removing an active connection is silent and final: a private tombstone keeps the
   same Spark from re-opening for either person. The other person is never told a reason.
 - Connections belong to anonymous session cookies. Signing out or clearing cookies
   ends them; the UI says so. There is no offline inbox in v1.
 
-## 9. Deliberate limitations
+## 9. In-chat games
+
+Connect 4 is optional and belongs to one active match. It never becomes a second
+chat surface: the board is a modal and the composer stays available underneath.
+
+1. `game.invite` creates one `invited` board per match with a 60-second expiry.
+   An existing open board returns `GAME_ALREADY_OPEN`.
+2. Only the invited guest can `game.accept` or `game.decline`. Accepting starts
+   the board with the host to move; declining closes it silently.
+3. `game.move` sends a column, never a board. The server drops the disc, rejects
+   a full column, checks win/draw, and flips the turn. A client cannot claim a win.
+4. Each turn has `GAME_TURN_SECONDS` (default 120). On expiry the board is
+   abandoned with `reason:"timeout"`; the conversation is untouched.
+5. Any participant can `game.leave`. A finished, declined or abandoned board can
+   be replaced by a fresh invite. A new match always starts without a board.
+6. Ending the match abandons an open board. A reconnect restores an open board in
+   `hello.ack.active_match.game` and `match.resumed.game`; expired boards are
+   closed instead of restored.
+7. Games are unranked, unrated and never create a Spark or connection.
+
+## 10. Deliberate limitations
 
 - Typing is ephemeral and never stored.
 - Messages are text only; no photos, files or links previews in v1.

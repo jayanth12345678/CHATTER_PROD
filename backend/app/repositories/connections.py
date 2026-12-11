@@ -133,12 +133,14 @@ class ConnectionRepository:
         kept_by: uuid.UUID,
         kept_at: datetime,
         expires_at: datetime,
+        source_match_id: uuid.UUID | None = None,
     ) -> SavedConnection:
         a_id, b_id = ordered_pair(first, second)
         row = SavedConnection(
             session_a_id=a_id,
             session_b_id=b_id,
             status=ConnectionStatus.PENDING,
+            source_match_id=source_match_id,
             a_kept_at=kept_at if kept_by == a_id else None,
             b_kept_at=kept_at if kept_by == b_id else None,
             expires_at=expires_at,

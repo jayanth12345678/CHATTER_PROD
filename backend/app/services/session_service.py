@@ -41,6 +41,7 @@ from app.services.preference_service import PreferenceService
 from app.services.presence_service import PresenceService
 from app.services.rate_limit import RateLimiter
 from app.services.rating_service import RatingService
+from app.services.turnstile_service import TurnstileService
 from app.services.vibe_service import VibeService
 from app.settings import Settings, get_settings
 
@@ -67,6 +68,10 @@ class SessionService:
         )
         if not limit.allowed:
             raise rate_limited(limit.retry_after_ms)
+
+        await TurnstileService(self._settings).verify(
+            payload.turnstile_token, client_ip=client_ip
+        )
 
         documents = await LegalService().validate_acceptance(db, payload.accepted)
         token = generate_session_token()

@@ -1,11 +1,12 @@
-"""Retention job. Run daily from cron, a systemd timer, or your scheduler.
+"""Retention job. The API also runs this daily; the CLI is for manual and dry runs.
 
     python -m scripts.retention
     python -m scripts.retention --dry-run
 
-Runs in one database transaction. `--dry-run` deletes, reports counts, then rolls
-back, so it is safe to point at production. Redis stale keys are removed after a
-successful commit; Redis failures do not roll back database retention.
+The database work runs in one transaction. `--dry-run` deletes, reports counts,
+then rolls back, so it is safe to point at production. Redis stale keys are
+removed after a successful commit; Redis failures do not roll back database
+retention.
 """
 
 from __future__ import annotations
@@ -13,36 +14,21 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-from datetime import timedelta
 
 from app.core.logging import configure_logging
 from app.core.security import now_utc
 from app.db.redis import close_redis
 from app.db.session import dispose_engine, get_session_factory
-from app.repositories.retention import RetentionRepository
 from app.services.matchmaking_service import MatchmakingService
+from app.services.retention_service import RetentionService
 
 logger = logging.getLogger("chatter.scripts.retention")
-
-MATCH_RETENTION_DAYS = 30
-REPORT_RETENTION_DAYS = 180
-SESSION_RETENTION_DAYS = 30
 
 
 async def run(*, dry_run: bool) -> dict[str, int]:
     now = now_utc()
-    counts = {"messages_and_matches": 0, "reports": 0, "sessions": 0}
     async with get_session_factory()() as db:
-        repo = RetentionRepository(db)
-        counts["messages_and_matches"] = await repo.purge_ended_matches(
-            now - timedelta(days=MATCH_RETENTION_DAYS)
-        )
-        counts["reports"] = await repo.purge_reports(
-            now - timedelta(days=REPORT_RETENTION_DAYS)
-        )
-        counts["sessions"] = await repo.purge_ended_sessions(
-            now - timedelta(days=SESSION_RETENTION_DAYS)
-        )
+        counts = await RetentionService().run(db, now=now)
         if dry_run:
             await db.rollback()
         else:

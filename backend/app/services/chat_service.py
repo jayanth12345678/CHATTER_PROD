@@ -156,6 +156,15 @@ class ChatService:
                 "NOT_IN_MATCH", "Your partner is no longer available.", status_code=409
             )
 
+        limit = await RateLimiter(self._redis).hit(
+            bucket="report",
+            identity=str(session.id),
+            limit=self._settings.report_rate_limit,
+            window_seconds=self._settings.report_rate_window_seconds,
+        )
+        if not limit.allowed:
+            raise rate_limited(limit.retry_after_ms)
+
         cleaned_note: str | None = None
         if note:
             try:
@@ -164,6 +173,7 @@ class ChatService:
                 cleaned_note = None
 
         repo = MatchRepository(db)
+        evidence = await self._evidence(db, match, session.id)
         await repo.add_report(
             match_id=match.id,
             reporter_session_id=session.id,
@@ -171,6 +181,7 @@ class ChatService:
             category=category.value,
             note=cleaned_note,
             blocked_partner=block,
+            evidence=evidence,
         )
         if block:
             await repo.add_block(
@@ -214,6 +225,26 @@ class ChatService:
     async def mark_activity(self, db: AsyncSession, match: Match) -> None:
         await MatchRepository(db).touch(match)
         await db.commit()
+
+    async def _evidence(
+        self, db: AsyncSession, match: Match, reporter_id
+    ) -> dict:
+        """Freeze context at report time; the conversation may be gone in 30 days."""
+        messages = await MatchRepository(db).history(match.id, limit=20)
+        return {
+            "captured_at": now_utc().isoformat(),
+            "match_started_at": match.started_at.isoformat(),
+            "reporter_session_id": str(reporter_id),
+            "messages": [
+                {
+                    "seq": message.seq,
+                    "sender_session_id": str(message.sender_session_id),
+                    "body": message.body,
+                    "created_at": message.created_at.isoformat(),
+                }
+                for message in messages
+            ],
+        }
 
     @staticmethod
     def utcnow():

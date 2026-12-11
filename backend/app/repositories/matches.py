@@ -5,12 +5,13 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import now_utc
 from app.models.chat import Block, Match, Message, Report
+from app.models.connections import SavedConnection
 from app.models.enums import SAFE_LANE_GENDERS, MatchStatus, ReportStatus
 from app.models.sessions import AnonymousSession
 
@@ -57,6 +58,24 @@ class MatchRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_active_for_update(self, session_id: uuid.UUID) -> Match | None:
+        """Lock the active room so two simultaneous actions cannot interleave.
+
+        Game invites use this to serialize the "is a board already open" check;
+        without the lock, two invites in the same instant could both pass.
+        """
+        result = await self._db.execute(
+            select(Match)
+            .where(
+                Match.status == MatchStatus.ACTIVE,
+                (Match.session_a_id == session_id) | (Match.session_b_id == session_id),
+            )
+            .order_by(Match.started_at.desc())
+            .limit(1)
+            .with_for_update()
+        )
+        return result.scalar_one_or_none()
+
     async def get_active_for_connection(
         self, connection_id: uuid.UUID
     ) -> Match | None:
@@ -66,6 +85,33 @@ class MatchRepository:
                 Match.status == MatchStatus.ACTIVE,
                 Match.connection_id == connection_id,
             )
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def latest_for_connection(
+        self, connection_id: uuid.UUID
+    ) -> Match | None:
+        """The most recent room tied to a connection, including the Spark source.
+
+        A saved connection is born *after* its Spark match ends, so
+        `matches.connection_id` is null for that first conversation. The evidence
+        snapshot must still include it.
+        """
+        source_match_id = (
+            select(SavedConnection.source_match_id)
+            .where(SavedConnection.id == connection_id)
+            .scalar_subquery()
+        )
+        result = await self._db.execute(
+            select(Match)
+            .where(
+                or_(
+                    Match.connection_id == connection_id,
+                    Match.id == source_match_id,
+                )
+            )
+            .order_by(Match.started_at.desc())
             .limit(1)
         )
         return result.scalar_one_or_none()
@@ -134,12 +180,13 @@ class MatchRepository:
     async def add_report(
         self,
         *,
-        match_id: uuid.UUID,
+        match_id: uuid.UUID | None,
         reporter_session_id: uuid.UUID,
         reported_session_id: uuid.UUID,
         category: str,
         note: str | None,
         blocked_partner: bool,
+        evidence: dict | None = None,
     ) -> Report:
         row = Report(
             match_id=match_id,
@@ -148,6 +195,7 @@ class MatchRepository:
             category=category,
             note=note,
             blocked_partner=blocked_partner,
+            evidence=evidence,
             status=ReportStatus.OPEN,
         )
         self._db.add(row)

@@ -26,10 +26,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, rate_limited
-from app.core.security import now_utc
+from app.core.security import now_utc, sanitize_message
 from app.db.redis import get_redis
 from app.models.connections import SavedConnection
-from app.models.enums import ConnectionStatus, SessionStatus
+from app.models.enums import ConnectionStatus, ReportCategory, SessionStatus
 from app.models.sessions import AnonymousSession
 from app.realtime.channels import publish, user_channel
 from app.repositories.connections import ConnectionRepository, ordered_pair
@@ -171,6 +171,7 @@ class ConnectionService:
     async def keep(
         self, db: AsyncSession, session: AnonymousSession, match_id: uuid.UUID
     ) -> KeepResult:
+        self._assert_enabled()
         spark = await VibeRepository(db).spark_for_match(match_id)
         if spark is None:
             raise AppError(
@@ -260,6 +261,7 @@ class ConnectionService:
             kept_by=session.id,
             kept_at=now,
             expires_at=spark.expires_at,
+            source_match_id=match_id,
         )
         await db.commit()
         logger.info(
@@ -271,6 +273,7 @@ class ConnectionService:
     async def ring(
         self, db: AsyncSession, session: AnonymousSession, connection_id: uuid.UUID
     ) -> uuid.UUID:
+        self._assert_enabled()
         limit = await RateLimiter(self._redis).hit(
             bucket="connection-ring",
             identity=str(session.id),
@@ -384,6 +387,109 @@ class ConnectionService:
             extra={"connection_id": str(connection_id), "session_id": str(session.id)},
         )
 
+    async def report(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        connection_id: uuid.UUID,
+        *,
+        category: ReportCategory,
+        note: str | None,
+        block: bool,
+    ) -> str:
+        """Report or block a saved link outside an open room.
+
+        If the pair is currently talking, the report goes through the chat path so
+        both people get the normal ending event. Otherwise the link is frozen (or
+        severed on block) and the report stores the latest available evidence.
+        """
+        limit = await RateLimiter(self._redis).hit(
+            bucket="report",
+            identity=str(session.id),
+            limit=self._settings.report_rate_limit,
+            window_seconds=self._settings.report_rate_window_seconds,
+        )
+        if not limit.allowed:
+            raise rate_limited(limit.retry_after_ms)
+
+        repo = ConnectionRepository(db)
+        row = await repo.get(connection_id)
+        if row is None or session.id not in (row.session_a_id, row.session_b_id):
+            raise AppError(
+                "CONNECTION_NOT_FOUND",
+                "That connection could not be found.",
+                status_code=404,
+            )
+        if row.status != ConnectionStatus.ACTIVE:
+            raise AppError(
+                "CONNECTION_UNAVAILABLE",
+                "That connection is no longer available.",
+                status_code=409,
+            )
+        active = await MatchRepository(db).get_active_for_connection(row.id)
+        if active is not None:
+            from app.services.chat_service import ChatService
+
+            await ChatService(self._redis).report(
+                db, session, category=category, note=note, block=block
+            )
+            return "blocked" if block else "reported"
+
+        partner_id = (
+            row.session_b_id if row.session_a_id == session.id else row.session_a_id
+        )
+        cleaned_note: str | None = None
+        if note:
+            try:
+                cleaned_note = sanitize_message(note)[:500]
+            except ValueError:
+                cleaned_note = None
+
+        latest = await MatchRepository(db).latest_for_connection(row.id)
+        evidence = None
+        if latest is not None:
+            messages = await MatchRepository(db).history(latest.id, limit=20)
+            evidence = {
+                "captured_at": now_utc().isoformat(),
+                "match_started_at": latest.started_at.isoformat(),
+                "reporter_session_id": str(session.id),
+                "messages": [
+                    {
+                        "seq": message.seq,
+                        "sender_session_id": str(message.sender_session_id),
+                        "body": message.body,
+                        "created_at": message.created_at.isoformat(),
+                    }
+                    for message in messages
+                ],
+            }
+        match_repo = MatchRepository(db)
+        await match_repo.add_report(
+            match_id=latest.id if latest is not None else None,
+            reporter_session_id=session.id,
+            reported_session_id=partner_id,
+            category=category.value,
+            note=cleaned_note,
+            blocked_partner=block,
+            evidence=evidence,
+        )
+        if block:
+            await match_repo.add_block(
+                blocker_session_id=session.id, blocked_session_id=partner_id
+            )
+            await self.sever_between(db, session.id, partner_id)
+        else:
+            await self.freeze_between(db, session.id, partner_id)
+        await db.commit()
+        logger.info(
+            "connection reported from lobby",
+            extra={
+                "connection_id": str(connection_id),
+                "session_id": str(session.id),
+            },
+        )
+        return "blocked" if block else "reported"
+
     async def record_message(
         self,
         db: AsyncSession,
@@ -455,6 +561,7 @@ class ConnectionService:
                     "connection.ready",
                     {
                         "connection_id": row.id,
+                        "match_id": row.source_match_id,
                         "partner": {"display_name": partner.display_name},
                     },
                 )
@@ -470,6 +577,15 @@ class ConnectionService:
             f"Your connections are full ({self._settings.connection_limit}). "
             "Remove one before keeping another."
         )
+
+    def _assert_enabled(self) -> None:
+        if not self._settings.feature_connections_enabled:
+            raise AppError(
+                "FEATURE_DISABLED",
+                "Connections are paused for a moment. Try again shortly.",
+                status_code=503,
+                retryable=True,
+            )
 
 
 def _session_available(session: AnonymousSession | None, now: datetime) -> bool:

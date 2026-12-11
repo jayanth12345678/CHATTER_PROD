@@ -29,6 +29,25 @@ class ConnectionStatus(StrEnum):
     REMOVED = "removed"
 
 
+class GameType(StrEnum):
+    CONNECT4 = "connect4"
+
+
+class GameStatus(StrEnum):
+    """A game invitation never interrupts the chat on its own.
+
+    `invited` is one-sided until the partner accepts. `declined` and `abandoned`
+    end a board without touching the conversation or the rating.
+    """
+
+    INVITED = "invited"
+    ACTIVE = "active"
+    WON = "won"
+    DRAW = "draw"
+    DECLINED = "declined"
+    ABANDONED = "abandoned"
+
+
 class EndReason(StrEnum):
     LEFT = "left"
     PARTNER_LOST = "partner_lost"

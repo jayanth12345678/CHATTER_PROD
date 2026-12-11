@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-EFFECTIVE_AT = "2026-12-01T00:00:00+00:00"
+EFFECTIVE_AT = "2026-12-11T00:00:00+00:00"
 
 LEGAL_CONTENT: list[dict[str, Any]] = [
     {
@@ -20,7 +20,7 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
             "Chatter is an 18+ anonymous chat service. Use it kindly, keep it human, "
             "and understand that anonymity has limits."
         ),
-        "version": "1.0.0",
+        "version": "1.1.0",
         "requires_consent": True,
         "effective_at": EFFECTIVE_AT,
         "highlights": [
@@ -62,6 +62,16 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
                     "Matching is random. We cannot promise that you will meet someone, that "
                     "a conversation will be enjoyable, or that another person is who they "
                     "claim to be. Use the same caution you would with any stranger.",
+                    "After a conversation, you may leave a private vibe note: whether you "
+                    "would talk again and up to two positive stamps. The other person never "
+                    "sees a rejection, and no public score, star rating or percentage is "
+                    "shown. A mutual 'would' creates a Spark; keeping a Spark is private, and "
+                    "a connection appears only when both people keep it. Connections can be "
+                    "rung when both people are online, and a shared streak counts a day only "
+                    "when both people sent a message that day.",
+                    "You may also invite the other person to a short game of Connect 4 inside "
+                    "the chat. Games are optional, unranked and never affect a rating or a "
+                    "connection.",
                 ],
             },
             {
@@ -83,7 +93,13 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
                 "paragraphs": [
                     "You can report a conversation and optionally block the other person. "
                     "A report ends the chat immediately. Reports are stored for human review "
-                    "and may lead to a session being blocked from the service.",
+                    "with a snapshot of recent messages so review still works after the "
+                    "conversation is deleted, and may lead to a session being blocked from "
+                    "the service. The other person is not told who reported them or what "
+                    "happened.",
+                    "You can also report or block a saved connection from the lobby, even "
+                    "when no chat is open. A report freezes the link; a block removes it and "
+                    "prevents future pairing.",
                     "We do not read every message. We are not a monitoring service, a crisis "
                     "service or an emergency service. If someone is in immediate danger, "
                     "contact local emergency services.",
@@ -141,7 +157,7 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
             "A small amount of data keeps Chatter working and safe. No accounts, no ad "
             "trackers, no sale of personal data."
         ),
-        "version": "1.0.0",
+        "version": "1.1.0",
         "requires_consent": True,
         "effective_at": EFFECTIVE_AT,
         "highlights": [
@@ -180,8 +196,10 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
                     "Session: a random token in an HttpOnly cookie, and only its SHA-256 hash in PostgreSQL; your display name; the time you confirmed 18+; and expiry/end times.",
                     "Consent: which version of each policy you accepted and when. This is an immutable legal record.",
                     "Conversations: match start/end, reasons, and message text needed to deliver and briefly resume conversations.",
-                    "Safety: reports, the category and optional note, whether you blocked the other person, and review status.",
-                    "Transient technical data: a hashed, short-lived rate-limit key derived from your IP address in Redis; online/queue presence; a socket ownership key. This is not stored in the database.",
+                    "Safety: reports, the category and optional note, whether you blocked the other person, a snapshot of the most recent messages at report time, and review status.",
+                    "Vibe and connection data: your private post-chat verdict, the positive stamps you chose, Spark keeps, saved connections, the shared streak day markers, and your own stamps.",
+                    "Games: the Connect 4 board, whose turn it is, move counts and the result. A game is deleted with its conversation.",
+                    "Transient technical data: a hashed, short-lived rate-limit key derived from your IP address in Redis; online/queue presence; a socket ownership key; and, when Turnstile is enabled, a one-time bot-check token that is verified and not stored. This is not stored in the database.",
                 ],
             },
             {
@@ -200,14 +218,17 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
                     "Session data keeps you connected and lets a conversation survive a "
                     "refresh. Consent records prove what you agreed to. Message history lets "
                     "you resume after a dropped connection. Reports exist so a human can "
-                    "review abuse. Rate-limit and presence keys keep the service usable.",
+                    "review abuse. Vibe notes and stamps are aggregated privately for the "
+                    "person who received them. Sparks and connections are the mutual next "
+                    "step after a chat. Rate-limit and presence keys keep the service usable.",
                 ],
             },
             {
                 "heading": "5. Retention",
                 "bullets": [
-                    "Messages and match metadata: deleted 30 days after the match ends. Active matches are kept while they are active.",
-                    "Reports: kept up to 180 days for safety review.",
+                    "Messages and match metadata: deleted 30 days after the match ends. Active matches are kept while they are active. Connect 4 boards are deleted with their match.",
+                    "Reports: kept up to 180 days for safety review, including the evidence snapshot and moderation audit.",
+                    "Vibe ratings and positive stamps: kept while the anonymous session exists, then deleted with the session retention window. Spark offers expire after 7 days; saved connections end when either anonymous session is deleted.",
                     "Ended or expired sessions and their consent rows: deleted 30 days after the session ends or expires.",
                     "Redis keys: queue and presence entries expire in seconds or minutes; rate-limit counters expire with their window.",
                 ],
@@ -229,8 +250,12 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
                 "heading": "7. Who sees what",
                 "paragraphs": [
                     "Your conversation partner sees your display name and the messages you "
-                    "send. Moderators may see a report and the context needed to review it. "
-                    "We do not publish conversations and we do not sell personal data.",
+                    "send, and the game moves you make while a board is open. Moderators may "
+                    "see a report, its evidence snapshot and the context needed to review it. "
+                    "Private vibe verdicts are never shown to the person being rated. Positive "
+                    "stamps are shown only in aggregate to the person who received them. There "
+                    "are no public scores, stars, percentages or rejection notices. We do not "
+                    "publish conversations and we do not sell personal data.",
                 ],
             },
             {
@@ -238,8 +263,9 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
                 "paragraphs": [
                     "Sessions are cookie-only and tokens are stored hashed. WebSocket origins "
                     "are checked, frames are size-limited, messages are rate-limited, and "
-                    "database/REST access is not exposed directly to the browser. No system is "
-                    "perfect; please avoid sharing identifying details in any anonymous chat.",
+                    "database/REST access is not exposed directly to the browser. Session "
+                    "creation can be protected by a Cloudflare Turnstile human check. No system "
+                    "is perfect; please avoid sharing identifying details in any anonymous chat.",
                 ],
             },
             {
@@ -276,7 +302,7 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
             "The rules that make a chat with a stranger feel safe. Kind, consensual, "
             "legal, and no personal information."
         ),
-        "version": "1.0.0",
+        "version": "1.1.0",
         "requires_consent": True,
         "effective_at": EFFECTIVE_AT,
         "highlights": [
@@ -352,7 +378,23 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
                 ],
             },
             {
-                "heading": "7. If you are struggling",
+                "heading": "7. Private feedback, Sparks and games",
+                "paragraphs": [
+                    "After a chat you may leave a private vibe note. It is feedback for the "
+                    "service, not a message to the other person: they never see a rejection or "
+                    "a negative label. Only positive stamps are ever shown, and only to the "
+                    "person who received them.",
+                    "If you both choose to talk again, a Spark appears. Keep it only if you "
+                    "mean it; keeps are private, and a connection appears only when both people "
+                    "keep it. You can remove a connection at any time without notifying the "
+                    "other person.",
+                    "Connect 4 is optional and unranked. Invite once, accept or decline without "
+                    "pressure, and do not use the board to harass someone. Either person can "
+                    "leave the game or the chat at any moment.",
+                ],
+            },
+            {
+                "heading": "8. If you are struggling",
                 "paragraphs": [
                     "Anonymous chat can be a light place, but it is not a substitute for "
                     "professional support. If you are in crisis, contact local emergency "
@@ -369,7 +411,7 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
             "Practical habits for talking to strangers: protect your identity, watch for "
             "red flags, and leave whenever you want."
         ),
-        "version": "1.0.0",
+        "version": "1.1.0",
         "requires_consent": False,
         "effective_at": EFFECTIVE_AT,
         "highlights": [
@@ -428,6 +470,18 @@ LEGAL_CONTENT: list[dict[str, Any]] = [
                     "threatens to share images or information, stop responding, do not pay, "
                     "save what you can, and report the conversation. Contact local authorities "
                     "if the threat is serious. A report on Chatter is not a police report.",
+                ],
+            },
+            {
+                "heading": "Connections and games",
+                "paragraphs": [
+                    "A saved connection is still a stranger. Ring only when both of you are "
+                    "online, and use the report or block action in the lobby if the link stops "
+                    "feeling safe. Removing a connection is silent and does not notify the "
+                    "other person.",
+                    "A game is a small extra, not a reason to stay in an uncomfortable chat. "
+                    "Decline an invite if you do not want to play, and leave the board if the "
+                    "conversation turns. The same report and block actions remain available.",
                 ],
             },
             {
