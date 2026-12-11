@@ -51,6 +51,8 @@ one anonymous conversation; the entry should feel like one too.
 - The primary CTA now auto-queues. `/chat?start=1` is consumed once, removed from
   the URL, and used by the landing, header, footer, legal and 404 links. A new
   session goes straight to “finding someone” instead of stopping at the lobby.
+- Landing opener cards keep their `prompt` through first-time onboarding, so the
+  line the visitor picked is waiting in the composer after the match.
 - The landing hero has one clear action, and the scrolling marquee was removed.
 - Stranger-only stays: no inbox, follow, connections, searchable history or public
   profile. The lobby still offers only “Meet a stranger”.

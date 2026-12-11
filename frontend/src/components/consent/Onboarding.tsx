@@ -11,7 +11,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, api, messageFor } from "../../lib/api";
 import {
   randomDisplayName,
@@ -33,6 +33,7 @@ export function Onboarding() {
   const { requiredDocuments, createSession, refreshLegal } = useSession();
   const { push } = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [name, setName] = useState(() => randomDisplayName());
   const [nameError, setNameError] = useState<string | null>(null);
@@ -118,7 +119,11 @@ export function Onboarding() {
         ...preferences,
       });
       push(`You're in, ${cleanName}. Finding someone now.`, "success");
-      navigate("/chat?start=1", { replace: true });
+      // Keep the opener a visitor picked on the landing page. The quick-start
+      // flag is added here so a first-time session still auto-queues.
+      const next = new URLSearchParams(searchParams);
+      next.set("start", "1");
+      navigate(`/chat?${next.toString()}`, { replace: true });
     } catch (error) {
       if (error instanceof ApiError && error.code === "CONSENT_REQUIRED") {
         setFormError(
