@@ -4,6 +4,10 @@ Operational steps for the launch slice. This file is for the person on call, not
 for end users. It assumes the canonical repo (`D:\JAYANTHCHAT\chatter2` locally)
 and the Docker Compose stack.
 
+For local development startup, the two-browser test walkthrough, the local
+moderation login and reset/stop steps, see
+[`LOCAL_GUIDE.md`](LOCAL_GUIDE.md).
+
 The product invariants still apply during an incident: never disable the 18+
 gate, consent, report/block, or the one-tap safety actions. Prefer turning off a
 feature surface with a kill switch over weakening safety.

@@ -126,6 +126,9 @@ hardening, observability, backups, retention, and honest end-to-end verification
 **Operational docs:** `docs/RUNBOOK.md` covers production settings, reverse
 proxy/TLS, health and metrics, moderation access, Sentry, retention, backup and
 restore, the E2E/load-test method, the breaking point, and the campus/city seed.
+`docs/START.md` is the quick startup card; `docs/LOCAL_GUIDE.md` is the full
+local walkthrough (two-browser test, moderation login, automated checks, reset
+and stop steps).
 
 ---
 

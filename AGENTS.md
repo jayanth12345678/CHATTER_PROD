@@ -55,6 +55,8 @@ docker compose up -d postgres redis
 
 Definition of done: `ruff` clean, relevant tests pass, `npm run build` passes, docs/status
 updated. If Docker is unavailable, state which integration tests were not run.
+Quick startup card: `docs/START.md`. Full local walkthrough, two-browser test,
+moderation login and reset/stop steps: `docs/LOCAL_GUIDE.md`.
 
 ## Layout
 

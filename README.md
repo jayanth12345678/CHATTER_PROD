@@ -3,8 +3,10 @@
 Anonymous 18+ 1:1 chat with a warm, Jellykit-inspired interface. This is the canonical
 product repo. Product and engineering plan: [`../blueprint`](../blueprint).
 
+**Start the app (quick card):** [`docs/START.md`](docs/START.md).
 **Status and next task:** [`docs/STATUS.md`](docs/STATUS.md) · [`../HANDOFF.md`](../HANDOFF.md).
 **Operations:** [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+**Local start and test guide:** [`docs/LOCAL_GUIDE.md`](docs/LOCAL_GUIDE.md).
 
 ---
 
