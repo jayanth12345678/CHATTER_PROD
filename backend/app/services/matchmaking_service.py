@@ -6,7 +6,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -64,6 +64,12 @@ class QueueJoinResult:
     queued: bool
     match_id: uuid.UUID | None = None
     resumed: bool = False
+
+
+@dataclass
+class QueueStatus:
+    position: int
+    queued_at: datetime
 
 
 @dataclass
@@ -163,17 +169,25 @@ class MatchmakingService:
         self, db: AsyncSession, session: AnonymousSession
     ) -> QueueJoinResult:
         now_ms = int(time.time() * 1000)
-        join_score = PreferenceService().queue_score(
-            now_ms=now_ms,
-            safe_lane=bool(session.safe_lane),
-            priority_seconds=self._settings.safe_lane_priority_seconds,
-        )
         try:
             await self._redis.zremrangebyscore(
                 QUEUE_KEY, "-inf", now_ms - QUEUE_MAX_AGE_MS
             )
+            existing_score = await self._redis.zscore(QUEUE_KEY, str(session.id))
         except RedisError as exc:
             raise service_unavailable("Matching is briefly unavailable.") from exc
+
+        # A retry or reconnect must keep the original wait position. Only a
+        # genuinely new queue entry gets a fresh score.
+        join_score = (
+            int(float(existing_score))
+            if existing_score is not None
+            else PreferenceService().queue_score(
+                now_ms=now_ms,
+                safe_lane=bool(session.safe_lane),
+                priority_seconds=self._settings.safe_lane_priority_seconds,
+            )
+        )
 
         candidates = await self._pop_candidates(db, session, now_ms, join_score)
         # Highest compatibility first; an equal score keeps the longest waiter.
@@ -465,6 +479,19 @@ class MatchmakingService:
     async def queue_position(self, session_id: uuid.UUID) -> int:
         rank = await self._redis.zrank(QUEUE_KEY, str(session_id))
         return int(rank) + 1 if rank is not None else 0
+
+    async def queue_status(self, session_id: uuid.UUID) -> QueueStatus | None:
+        """Return the live queue view for a reconnecting browser, if still waiting."""
+        score = await self._redis.zscore(QUEUE_KEY, str(session_id))
+        if score is None:
+            return None
+        position = await self.queue_position(session_id)
+        if position == 0:
+            return None
+        # Safe Lane stores an earlier score to grant priority, so this display
+        # timestamp can be slightly before the real join time.
+        queued_at = datetime.fromtimestamp(float(score) / 1000, tz=timezone.utc)
+        return QueueStatus(position=position, queued_at=queued_at)
 
     async def dequeue(self, session_id: uuid.UUID) -> None:
         try:

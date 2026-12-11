@@ -14,7 +14,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Realtime 1:1 chat | ✅ | WS envelope, ack, idempotent sends, typing |
 | Matchmaking | ✅ | Redis FIFO, Postgres truth, cross-instance pub/sub |
 | Matching compatibility | ✅ v1 | 12-candidate FIFO window; weighted interests/intent/mood + wait bonus; human summary |
-| Presence + disconnect grace | ✅ | 30s grace, partner-lost handling, replay |
+| Presence + disconnect grace | ✅ | 25s match grace; 15s queue grace keeps a refresh in place |
 | Report / block / evidence | ✅ | moderation repository, block-aware matching |
 | Themes | ✅ | classic / christmas / midnight |
 | Onboarding | ✅ | one-screen quick start: name, 18+, house rules; optional vibe/preferences |
@@ -32,6 +32,32 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Queue refresh resilience
+
+**Problem:** refreshing the page while searching dropped the browser back to the
+lobby, even though the server still had the session in the queue. The old
+disconnect cleanup also removed the queue entry immediately, so a refresh could
+silently lose the place.
+
+**What shipped:**
+
+- A reconnect now receives `queue.joined` after `hello.ack` when the session is
+  still waiting, so the client returns to the searching screen with the original
+  position and queue time.
+- Calling `queue.join` again keeps the existing queue score instead of moving the
+  waiter to the back.
+- Disconnecting starts a **15-second queue grace** (`QUEUE_DISCONNECT_GRACE_SECONDS`)
+  instead of removing the entry at once. A fast refresh keeps the place; a closed
+  tab is removed after the window, so it cannot be matched.
+- `docs/PROTOCOL.md` documents the reconnect behavior and the grace window.
+- New integration coverage: queue place restored across reconnect, repeat
+  `queue.join` keeps the original time, `queue.leave` is final, and the entry
+  expires after the grace window.
+- Verified: `ruff check app tests` clean; **59 backend tests passed** against real
+  Postgres + Redis; `npm run build` passes.
 
 ---
 

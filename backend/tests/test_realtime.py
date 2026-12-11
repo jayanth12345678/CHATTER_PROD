@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import asyncpg
 import pytest
@@ -113,6 +114,67 @@ def test_match_message_reconnect_and_end():
                 socket.close()
         http_a.close()
         http_b.close()
+
+
+def test_queue_restores_after_reconnect_and_leave_is_final():
+    http_a, _ = make_session("QueueRefresh")
+    a = a2 = a3 = None
+    try:
+        a = open_socket(http_a, "QueueRefresh1")
+        a.send("queue.join")
+        joined = a.until("queue.joined")
+        assert joined["payload"]["position"] >= 1
+        queued_at = joined["payload"]["queued_at"]
+        assert queued_at
+
+        a.close()
+        a = None
+
+        a2 = open_socket(http_a, "QueueRefresh2")
+        assert a2.hello["payload"]["active_match"] is None
+        restored = a2.until("queue.joined")
+        assert restored["payload"]["position"] >= 1
+        assert restored["payload"]["queued_at"] == queued_at
+
+        # A reconnect may also send queue.join; it must not move the waiter back.
+        a2.send("queue.join")
+        rejoined = a2.until("queue.joined")
+        assert rejoined["payload"]["queued_at"] == queued_at
+
+        a2.send("queue.leave")
+        a2.until("queue.left")
+        a2.close()
+        a2 = None
+
+        a3 = open_socket(http_a, "QueueRefresh3")
+        assert a3.hello["payload"]["active_match"] is None
+        a3.expect_no("queue.joined", timeout=0.5)
+    finally:
+        for socket in (a, a2, a3):
+            if socket is not None:
+                socket.close()
+        http_a.close()
+
+
+def test_queue_entry_is_dropped_after_disconnect_grace():
+    http_a, _ = make_session("QueueExpiry")
+    a = b = None
+    try:
+        a = open_socket(http_a, "QueueExpiry1")
+        a.send("queue.join")
+        a.until("queue.joined")
+        a.close()
+        a = None
+
+        time.sleep(2.5)
+        b = open_socket(http_a, "QueueExpiry2")
+        assert b.hello["payload"]["active_match"] is None
+        b.expect_no("queue.joined", timeout=0.5)
+    finally:
+        for socket in (a, b):
+            if socket is not None:
+                socket.close()
+        http_a.close()
 
 
 def test_report_and_block_end_the_match_and_leave_a_record():

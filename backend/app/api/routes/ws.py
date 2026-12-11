@@ -32,7 +32,10 @@ from app.schemas import (
     VibeRatePayload,
 )
 from app.services.chat_service import ChatService
-from app.services.disconnect_grace import schedule_disconnect_check
+from app.services.disconnect_grace import (
+    schedule_disconnect_check,
+    schedule_queue_disconnect_check,
+)
 from app.services.legal_service import LegalService
 from app.services.matchmaking_service import MatchmakingService
 from app.services.presence_service import PresenceService
@@ -123,6 +126,25 @@ async def _send_hello(connection: SessionConnection, session: AnonymousSession) 
     )
     if snapshot is not None:
         await connection.activate(snapshot, resumed=True)
+        return
+
+    try:
+        queue_status = await services.queue_status(session.id)
+    except RedisError:
+        logger.warning("could not restore queue state", exc_info=True)
+        return
+    if queue_status is None:
+        return
+
+    online_count = await PresenceService(connection.redis).online_count_safe()
+    await connection.send_event(
+        "queue.joined",
+        {
+            "position": queue_status.position,
+            "queued_at": queue_status.queued_at,
+            "online_count": online_count,
+        },
+    )
 
 
 async def _dispatch(
@@ -172,7 +194,9 @@ async def _dispatch(
                 if result.match_id is not None:
                     snapshot = await matchmaking.snapshot(db, session.id)
                 else:
-                    position = await matchmaking.queue_position(session.id)
+                    status = await matchmaking.queue_status(session.id)
+                    position = status.position if status else 0
+                    queued_at = status.queued_at if status else now_utc()
                     online_count = await presence.online_count_safe()
 
             await connection.send_ack(client_seq, event_type)
@@ -190,7 +214,7 @@ async def _dispatch(
                     "queue.joined",
                     {
                         "position": position,
-                        "queued_at": now_utc(),
+                        "queued_at": queued_at,
                         "online_count": online_count,
                     },
                 )
@@ -539,6 +563,11 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     grace_seconds=settings.match_disconnect_grace_seconds,
                 )
             else:
-                await MatchmakingService().dequeue(session.id)
+                # Keep the wait position through a refresh. A closed tab is
+                # removed by the grace check so it cannot hold a match open.
+                schedule_queue_disconnect_check(
+                    session.id,
+                    grace_seconds=settings.queue_disconnect_grace_seconds,
+                )
 
         await connection.close(1000, "Closed.")

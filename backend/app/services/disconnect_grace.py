@@ -11,6 +11,7 @@ from app.db.session import get_session_factory
 from app.models.enums import MatchStatus
 from app.repositories.matches import MatchRepository
 from app.services.match_lifecycle import MatchLifecycle
+from app.services.matchmaking_service import MatchmakingService
 from app.services.presence_service import PresenceService
 
 logger = logging.getLogger("chatter.grace")
@@ -29,6 +30,37 @@ def schedule_disconnect_check(
     )
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
+
+
+def schedule_queue_disconnect_check(
+    session_id: uuid.UUID,
+    *,
+    grace_seconds: int,
+) -> None:
+    """Hold a queue place through a refresh, but not through a closed tab."""
+    task = asyncio.create_task(
+        _run_queue(session_id, grace_seconds),
+        name=f"queue-grace-{session_id}",
+    )
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+async def _run_queue(session_id: uuid.UUID, grace_seconds: int) -> None:
+    try:
+        await asyncio.sleep(grace_seconds)
+        redis = get_redis()
+        if await PresenceService(redis).is_online(session_id):
+            return
+        # A match made while the browser was away already removed the entry;
+        # this call is a no-op in that case.
+        await MatchmakingService().dequeue(session_id)
+        logger.info(
+            "queue entry removed after disconnect grace",
+            extra={"session_id": str(session_id)},
+        )
+    except Exception:
+        logger.exception("queue disconnect grace check failed")
 
 
 async def _run(session_id: uuid.UUID, match_id: uuid.UUID, grace_seconds: int) -> None:

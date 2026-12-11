@@ -47,6 +47,9 @@ def _server_env() -> dict[str, str]:
             "SESSION_COOKIE_SECURE": "false",
             "FRONTEND_DIST_DIR": str(BACKEND_DIR / "does-not-exist"),
             "LOG_LEVEL": "WARNING",
+            # Keep the queue place through a fast refresh, but let tests cover
+            # the closed-tab cleanup without a 15-second wait.
+            "QUEUE_DISCONNECT_GRACE_SECONDS": "1",
             # The real thresholds are covered by unit tests. Integration tests
             # need to end a chat and rate it without waiting three minutes.
             "VIBE_RATING_MIN_SECONDS": "0",

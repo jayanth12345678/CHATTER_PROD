@@ -74,11 +74,11 @@ Rules:
 
 | Event | Payload | Notes |
 |---|---|---|
-| `hello.ack` | `{server_time, session:{display_name}, consent_current, active_match?}` | Sent after a valid `hello`. `active_match` is a snapshot when a match survived a disconnect. |
+| `hello.ack` | `{server_time, session:{display_name}, consent_current, active_match?}` | Sent after a valid `hello`. `active_match` is a snapshot when a match survived a disconnect. If there is no active match but the session is still waiting in the queue, a `queue.joined` event follows. |
 | `match.resumed` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...]}` | Sent right after `hello.ack` when the session had an active match. Messages are the last 50, oldest first. |
 | `pong` | `{server_time}` | Reply to `ping`. |
 | `ack` | `{for, accepted, server_ts}` | Echo of the client seq. |
-| `queue.joined` | `{position, queued_at, online_count}` | Sent in reply to `queue.join` when no partner was found yet. |
+| `queue.joined` | `{position, queued_at, online_count}` | Sent in reply to `queue.join` when no partner was found yet, or after `hello.ack` when a reconnect found the session still waiting in the queue. |
 | `queue.left` | `{}` | Confirms `queue.leave`. |
 | `queue.matched` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...]}` | Both people receive this. `messages` is usually empty. |
 | `chat.message` | `{message_id, client_msg_id, sender, body, ts, seq}` | `sender` is `"you"` or `"stranger"`, resolved per connection. Echoed to both. `client_msg_id` lets the sender reconcile optimistic UI. |
@@ -243,6 +243,12 @@ Browser A                     Server                       Browser B
    The match survives for `MATCH_DISCONNECT_GRACE_SECONDS` (default 25 s).
    Reconnect inside the grace window and the match resumes with history.
    After the grace window the match ends with `partner_lost`.
+5. A reconnect while still waiting keeps the queue place for
+   `QUEUE_DISCONNECT_GRACE_SECONDS` (default 15 s). `hello.ack` reports no
+   active match, then `queue.joined` replays the position and original queue
+   time. The client returns to the searching screen without creating a second
+   queue entry. After the grace window an offline session is removed from the
+   queue, so a closed tab cannot be matched.
 
 ## 8. Deliberate limitations
 

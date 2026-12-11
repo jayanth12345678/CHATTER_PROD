@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     queue_join_rate_limit: int = 10
     queue_join_rate_window_seconds: int = 60
     match_disconnect_grace_seconds: int = 25
+    queue_disconnect_grace_seconds: int = 15
     max_ws_frame_bytes: int = 16_384
 
     # Mutual match preferences. Fallback only relaxes the side that opted in.
