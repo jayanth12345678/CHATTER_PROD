@@ -502,10 +502,15 @@ function ChatRoom({
                   game={socket.game}
                   gameResult={socket.gameResult}
                   gameError={socket.gameError}
+                  gameNudge={socket.gameNudge}
                   onInviteGame={socket.inviteGame}
                   onAcceptGame={socket.acceptGame}
                   onDeclineGame={socket.declineGame}
                   onMoveGame={socket.moveGame}
+                  onDrawCard={socket.drawCard}
+                  onChooseCard={socket.chooseCard}
+                  onFinishRound={socket.finishRound}
+                  onNudgeGame={socket.nudgeGame}
                   onLeaveGame={socket.leaveGame}
                   onClearGameError={socket.clearGameError}
                 />

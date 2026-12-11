@@ -26,6 +26,11 @@ from app.realtime.envelope import decode
 from app.realtime.hub import PubSubHub
 from app.schemas import (
     PAYLOAD_MODELS,
+    GameChoosePayload,
+    GameDrawPayload,
+    GameIdPayload,
+    GameInvitePayload,
+    GameMovePayload,
     HelloPayload,
     MessagePayload,
     RatedView,
@@ -357,12 +362,16 @@ async def _dispatch(
             return True
 
         if event_type == "game.invite":
+            assert isinstance(payload, GameInvitePayload)
             async with get_session_factory()() as db:
-                await games.invite(db, session)
+                await games.invite(
+                    db, session, game_type=payload.game, tone=payload.tone
+                )
             await connection.send_ack(client_seq, event_type)
             return True
 
         if event_type in {"game.accept", "game.decline", "game.leave"}:
+            assert isinstance(payload, GameIdPayload)
             async with get_session_factory()() as db:
                 if event_type == "game.accept":
                     await games.accept(db, session, payload.game_id)
@@ -374,8 +383,48 @@ async def _dispatch(
             return True
 
         if event_type == "game.move":
+            assert isinstance(payload, GameMovePayload)
             async with get_session_factory()() as db:
                 await games.move(db, session, payload.game_id, payload.column)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.draw":
+            assert isinstance(payload, GameDrawPayload)
+            async with get_session_factory()() as db:
+                await games.draw(db, session, payload.game_id, payload.mode)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.choose":
+            assert isinstance(payload, GameChoosePayload)
+            async with get_session_factory()() as db:
+                await games.choose(
+                    db,
+                    session,
+                    payload.game_id,
+                    prompt_id=payload.prompt_id,
+                    custom_text=payload.custom_text,
+                )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type in {"game.done", "game.pass"}:
+            assert isinstance(payload, GameIdPayload)
+            async with get_session_factory()() as db:
+                await games.finish_round(
+                    db,
+                    session,
+                    payload.game_id,
+                    status="done" if event_type == "game.done" else "passed",
+                )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.nudge":
+            assert isinstance(payload, GameIdPayload)
+            async with get_session_factory()() as db:
+                await games.nudge(db, session, payload.game_id)
             await connection.send_ack(client_seq, event_type)
             return True
 

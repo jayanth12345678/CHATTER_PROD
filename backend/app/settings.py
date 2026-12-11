@@ -97,13 +97,23 @@ class Settings(BaseSettings):
     sentry_dsn: str = ""
     sentry_traces_sample_rate: float = Field(default=0.0, ge=0.0, le=1.0)
 
-    # Connect 4. Every move is server-authoritative; the turn timer prevents an
+    # In-chat games. Every move is server-authoritative; the timers prevent an
     # abandoned board from blocking the chat forever.
     game_turn_seconds: int = 120
     game_invite_rate_limit: int = 6
     game_invite_rate_window_seconds: int = 60
     game_move_rate_limit: int = 60
     game_move_rate_window_seconds: int = 60
+
+    # Truth or Dare. Six alternating rounds keeps both people active without
+    # turning the chat into a second screen. An expired round auto-passes; the
+    # sweep interval is configurable so integration tests can prove it.
+    truth_or_dare_rounds: int = Field(default=6, ge=1, le=12)
+    truth_or_dare_choose_seconds: int = Field(default=180, ge=30, le=900)
+    truth_or_dare_answer_seconds: int = Field(default=300, ge=60, le=1800)
+    truth_or_dare_custom_max_chars: int = Field(default=180, ge=40, le=300)
+    truth_or_dare_nudge_cooldown_seconds: int = Field(default=30, ge=5, le=300)
+    maintenance_interval_seconds: int = Field(default=60, ge=1, le=300)
 
     # Retention. The API runs the job once per UTC day at the configured hour;
     # the CLI remains available for manual runs and dry runs.

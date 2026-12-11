@@ -26,12 +26,13 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Retention | ✅ | daily in-process sweep + CLI/dry run; matches/messages 30 days, reports 180, ended sessions 30, Spark 7 days |
 | Saved connections + streaks | ✅ v1 | private mutual keep, 3-link cap, online ring, UTC shared streak, report freeze/block sever |
 | Connect 4 | ✅ v1 | server-authoritative board, invite/accept/decline/move/leave, reconnect, turn timer, match-bound |
+| Truth or Dare | ✅ v1 | curated 3-tone deck, 6 alternating rounds, custom prompts, done/pass/nudge, auto-timeout, answer in chat |
 | Moderation dashboard | ✅ v1 | internal Basic auth + CSRF, evidence snapshots, resolve/ban, audit trail, CLI fallback |
 | Turnstile bot check | ✅ | optional locally, mandatory in production; public site key via `/v1/config` |
 | Kill switches | ✅ | chat, matching, connections, games; safety actions never gated |
 | Observability | ✅ | `/health/*`, `/status`, token-protected `/metrics`, JSON logs, optional Sentry |
 | Backup / restore | ✅ | `ops/backup.ps1`, `ops/restore-drill.ps1`, verified drill |
-| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/report/end; CI job configured |
+| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare/report/end; CI job configured |
 | Load test | ✅ | documented local breaking point at 500–600 sockets |
 | Daily retention | ✅ | in-process daily sweep + manual CLI/dry run |
 | Campus/city launch seed | 📋 | operational checklist in `docs/RUNBOOK.md`; real invited people only |
@@ -41,6 +42,52 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Truth or Dare v1
+
+**Goal:** add a second in-chat game that keeps both people talking without
+turning the chat into a panel.
+
+**What shipped:**
+
+- **Server-owned rounds.** `truth_or_dare` state on the existing `games` row;
+  `app/games/truth_or_dare.py` owns the curated decks, mode switching, prompt
+  validation and turn transitions. Phases are `choosing → picking → answering →
+  next round`; six rounds by default; the guest chooses first.
+- **Events.** `game.invite` accepts `tone`; new `game.draw`, `game.choose`,
+  `game.done`, `game.pass`, `game.nudge`, and a partner-only `game.nudged`.
+  `docs/PROTOCOL.md` is the contract. One open game per match still holds.
+- **Safety by design.** Deck prompts are curated per tone and never ask for
+  photos, links, contact details, or leaving the chat. Custom prompts are
+  1–180 characters and reject links/handles/contact details. Passing is private
+  and penalty-free; an expired round is auto-passed by the maintenance sweep so
+  a game can never freeze the chat.
+- **Quiet UI.** The menu offers `Play Truth or Dare`; the launcher picks a tone
+  (cozy/playful/bold), then the compact game strip handles invite/accept,
+  prompts, Done/Pass, and nudges. The full panel is only opened on purpose;
+  when a prompt lands the panel closes so the answer happens in the composer.
+  A recap opens once at completion, with the round history.
+- **Reconnect + shared timer.** The shared `GameClock` replaces Connect 4's
+  local clock and both games use the server deadline. Reconnect restores the
+  current round, dealt options, prompt and history.
+- **Env.** `TRUTH_OR_DARE_ROUNDS`, `TRUTH_OR_DARE_CHOOSE_SECONDS`,
+  `TRUTH_OR_DARE_ANSWER_SECONDS`, `TRUTH_OR_DARE_CUSTOM_MAX_CHARS`,
+  `TRUTH_OR_DARE_NUDGE_COOLDOWN_SECONDS`; the maintenance interval drives the
+  timeout sweep.
+- **Migration.** `20261212_b7d9f1c3e5a2_truth_or_dare_state.py` adds the
+  nullable `games.state` payload; Connect 4 keeps using `games.board`.
+
+**Verified locally (2026-12-11):**
+
+- `ruff check app tests` clean.
+- Full backend suite: **130 passed in 138 s** against real Postgres `5434` +
+  Redis `6380`.
+- `npm run build` passes.
+- Playwright two-browser E2E: **1 passed (1.2 m)**, now covering Connect 4 and a
+  complete Truth or Dare round (invite → tone → draw → pick → answer in chat →
+  done → next chooser) plus report/end.
 
 ---
 

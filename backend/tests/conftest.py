@@ -52,6 +52,8 @@ def _server_env() -> dict[str, str]:
             # Keep the queue place through a fast refresh, but let tests cover
             # the closed-tab cleanup without a 15-second wait.
             "QUEUE_DISCONNECT_GRACE_SECONDS": "1",
+            # Prove the Truth or Dare timeout path without a 60-second wait.
+            "MAINTENANCE_INTERVAL_SECONDS": "1",
             # The real thresholds are covered by unit tests. Integration tests
             # need to end a chat and rate it without waiting three minutes.
             "VIBE_RATING_MIN_SECONDS": "0",

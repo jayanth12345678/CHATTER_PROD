@@ -220,9 +220,16 @@ class SessionConnection:
             await self.send_event("connection.ready", payload)
             return
 
-        if event in {"game.invited", "game.started", "game.state", "game.result"}:
-            # The board is server-authoritative and shared; the client only adds
-            # its own seat by comparing host/guest ids from hello.ack.
+        if event in {
+            "game.invited",
+            "game.started",
+            "game.state",
+            "game.result",
+            "game.nudged",
+        }:
+            # The state is server-authoritative and shared; the client only adds
+            # its own seat by comparing host/guest ids from hello.ack. A nudge is
+            # transient and does not touch stored state.
             await self.send_event(event, payload)
             return
 

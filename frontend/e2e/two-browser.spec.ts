@@ -94,6 +94,61 @@ test("two anonymous people match, chat, play, and end safely", async ({
       .getByRole("button", { name: "Close", exact: true })
       .click();
 
+    // Close the board so the pair can open the second game. A board is
+    // optional and closing it never touches the conversation.
+    await a.getByRole("button", { name: "Chat options" }).click();
+    await a.getByRole("menuitem", { name: "Open Connect 4" }).click();
+    await a
+      .getByRole("dialog")
+      .getByRole("button", { name: "Leave game" })
+      .click();
+    await expect(a.getByText(/Connect 4 ·/)).toHaveCount(0);
+
+    // Truth or Dare: the launcher sets a tone, the guest chooses first, the
+    // prompt is answered in the real chat, and Done hands the deck back.
+    await a.getByRole("button", { name: "Chat options" }).click();
+    await a.getByRole("menuitem", { name: "Play Truth or Dare" }).click();
+    await expect(
+      a.getByRole("dialog", { name: "Set the mood" }),
+    ).toBeVisible();
+    await a.getByRole("radio", { name: /Playful/ }).click();
+    await a.getByRole("button", { name: "Send invite" }).click();
+    await expect(
+      a.getByText(/Truth or Dare · Playful invite sent/),
+    ).toBeVisible();
+    await expect(
+      b.getByText(`${nameA} invited you to Truth or Dare · Playful.`),
+    ).toBeVisible();
+    await b.getByRole("button", { name: "Accept" }).click();
+
+    const todA = a.getByRole("dialog", {
+      name: `Truth or Dare with ${nameB}`,
+    });
+    const todB = b.getByRole("dialog", {
+      name: `Truth or Dare with ${nameA}`,
+    });
+    await expect(todA).toBeVisible();
+    await expect(todB).toBeVisible();
+    await expect(todB.getByText("Your move", { exact: true })).toBeVisible();
+
+    await todB.getByRole("button", { name: /Ask me anything/ }).click();
+    await expect(todB.locator(".tod-option")).toHaveCount(3);
+    await todB.locator(".tod-option").first().click();
+
+    // Answering steps out of the panel on both screens. The prompt stays in
+    // the compact strip while the answer happens in the conversation.
+    await expect(todA).toHaveCount(0);
+    await expect(todB).toHaveCount(0);
+    await expect(a.locator(".game-bar-prompt")).toBeVisible();
+    await a.getByRole("button", { name: "Answer in chat" }).click();
+    const answer = `my truth is snacks ${suffix}`;
+    await a.getByRole("textbox", { name: "Message" }).fill(answer);
+    await a.getByRole("button", { name: "Send message" }).click();
+    await expect(b.getByRole("log")).toContainText(answer);
+    await a.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(a.getByText(/your turn to choose/)).toBeVisible();
+    await expect(b.getByText(new RegExp(`${nameA} is choosing`))).toBeVisible();
+
     // Report stays one tap from the active chat; opening it must not send
     // anything, and cancel returns to the conversation.
     await a.getByRole("button", { name: "Chat options" }).click();

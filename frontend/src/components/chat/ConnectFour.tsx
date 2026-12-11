@@ -1,7 +1,7 @@
-import { Gamepad2, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+﻿import { RotateCcw } from "lucide-react";
 import type { GameResultPayload, GameView } from "../../lib/types";
 import { Modal } from "../Modal";
+import { GameClock } from "./GameClock";
 
 const ROWS = 6;
 const COLS = 7;
@@ -38,23 +38,6 @@ function winningCells(board: number[]): Set<number> {
   return new Set();
 }
 
-function TurnClock({ deadline }: { deadline: string | null }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    if (!deadline) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [deadline]);
-  if (!deadline) return null;
-  const left = Math.max(0, Math.ceil((new Date(deadline).getTime() - now) / 1000));
-  return (
-    <span className="game-clock mono">
-      {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-    </span>
-  );
-}
-
 function headline(
   game: GameView,
   result: GameResultPayload | null,
@@ -89,89 +72,6 @@ function headline(
   }
   if (game.turn_session_id === selfId) return "Your turn.";
   return `${partnerName}'s turn.`;
-}
-
-export function GameInviteBar({
-  game,
-  selfId,
-  partnerName,
-  onAccept,
-  onDecline,
-  onLeave,
-  onOpen,
-}: {
-  game: GameView | null;
-  selfId: string | null;
-  partnerName: string;
-  onAccept: (gameId: string) => void;
-  onDecline: (gameId: string) => void;
-  onLeave: (gameId: string) => void;
-  onOpen: () => void;
-}) {
-  if (!game) return null;
-  if (game.status === "invited") {
-    const mine = game.host_session_id === selfId;
-    return (
-      <div className="game-invite" role="status">
-        <Gamepad2 size={15} aria-hidden />
-        <span className="game-invite-copy">
-          {mine ? (
-            <>
-              Connect 4 invite sent. Waiting for{" "}
-              <strong>{partnerName}</strong>.
-            </>
-          ) : (
-            <>
-              <strong>{partnerName}</strong> invited you to Connect 4.
-            </>
-          )}
-        </span>
-        <span className="game-invite-actions">
-          {mine ? (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => onLeave(game.game_id)}
-            >
-              Cancel
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => onDecline(game.game_id)}
-              >
-                Not now
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => onAccept(game.game_id)}
-              >
-                Accept
-              </button>
-            </>
-          )}
-        </span>
-      </div>
-    );
-  }
-  if (game.status !== "active") return null;
-  return (
-    <div className="game-invite is-active" role="status">
-      <Gamepad2 size={15} aria-hidden />
-      <span className="game-invite-copy">
-        Connect 4 ·{" "}
-        {game.turn_session_id === selfId ? "your turn" : `${partnerName}'s turn`}
-      </span>
-      <span className="game-invite-actions">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
-          Open board
-        </button>
-      </span>
-    </div>
-  );
 }
 
 export function ConnectFourDialog({
@@ -269,7 +169,7 @@ export function ConnectFourDialog({
         <div className="connect4-status">
           <strong>{headline(game, result, selfId, partnerName)}</strong>
           {game.status === "active" ? (
-            <TurnClock deadline={game.turn_deadline_at} />
+            <GameClock deadline={game.turn_deadline_at} />
           ) : null}
         </div>
 

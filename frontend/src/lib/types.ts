@@ -161,17 +161,62 @@ export interface PublicConfig {
   server_time: string;
 }
 
+export type GameType = "connect4" | "truth_or_dare";
+
 export type GameStatus =
   | "invited"
   | "active"
   | "won"
   | "draw"
+  | "completed"
   | "declined"
   | "abandoned";
 
+export type TodTone = "cozy" | "playful" | "bold";
+export type TodMode = "truth" | "dare";
+export type TodPhase = "choosing" | "picking" | "answering" | "complete";
+export type TodHistoryStatus = "done" | "passed" | "timeout";
+
+export interface TodOption {
+  id: string;
+  mode: TodMode;
+  text: string;
+}
+
+export interface TodPrompt {
+  id: string;
+  mode: TodMode;
+  text: string;
+  source: "deck" | "custom";
+}
+
+export interface TodHistory {
+  round: number;
+  mode: TodMode | null;
+  text: string;
+  source: "deck" | "custom";
+  status: TodHistoryStatus;
+  actor_session_id: string | null;
+}
+
+export interface TruthOrDareView {
+  tone: TodTone;
+  round: number;
+  max_rounds: number;
+  phase: TodPhase;
+  chooser_session_id: string | null;
+  responder_session_id: string | null;
+  mode: TodMode | null;
+  options: TodOption[];
+  prompt: TodPrompt | null;
+  history: TodHistory[];
+  completed_rounds: number;
+  passes: number;
+}
+
 export interface GameView {
   game_id: string;
-  game: "connect4";
+  game: GameType;
   status: GameStatus;
   board: number[];
   moves: number;
@@ -182,10 +227,17 @@ export interface GameView {
   turn_deadline_at: string | null;
   started_at: string | null;
   ended_at: string | null;
+  truth_or_dare?: TruthOrDareView | null;
 }
 
 export interface GameResultPayload extends GameView {
   reason: "finished" | "declined" | "left" | "timeout" | "expired" | "error";
+}
+
+export interface GameNudge {
+  gameId: string;
+  bySessionId: string;
+  receivedAt: number;
 }
 
 export type IcebreakerTone = "cozy" | "playful" | "deep";

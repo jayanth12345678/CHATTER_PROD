@@ -41,17 +41,21 @@ class GameRepository:
         self,
         *,
         match_id: uuid.UUID,
+        game_type: GameType,
         host_session_id: uuid.UUID,
         guest_session_id: uuid.UUID,
         expires_at: datetime,
+        board: list[int] | None = None,
+        state: dict | None = None,
     ) -> Game:
         game = Game(
             match_id=match_id,
-            game_type=GameType.CONNECT4,
+            game_type=game_type,
             status=GameStatus.INVITED,
             host_session_id=host_session_id,
             guest_session_id=guest_session_id,
-            board=[],
+            board=board or [],
+            state=state,
             moves=0,
             expires_at=expires_at,
         )

@@ -39,9 +39,12 @@ async def _claim_retention(now) -> bool:
 
 async def maintenance_loop(stop: asyncio.Event) -> None:
     service = MatchmakingService()
+    settings = get_settings()
     while not stop.is_set():
         try:
-            await asyncio.wait_for(stop.wait(), timeout=60)
+            await asyncio.wait_for(
+                stop.wait(), timeout=settings.maintenance_interval_seconds
+            )
             break
         except TimeoutError:
             pass

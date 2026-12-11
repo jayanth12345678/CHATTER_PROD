@@ -10,7 +10,9 @@ import type {
   EndedState,
   Envelope,
   ErrorPayload,
+  GameNudge,
   GameResultPayload,
+  GameType,
   GameView,
   KeepUiState,
   MatchContext,
@@ -23,6 +25,8 @@ import type {
   ReportCategory,
   SparkCreatedPayload,
   SparkNotice,
+  TodMode,
+  TodTone,
   VibeVerdict,
 } from "../lib/types";
 import { api, messageFor } from "../lib/api";
@@ -109,6 +113,7 @@ export function useChatSocket({
   const [game, setGame] = useState<GameView | null>(null);
   const [gameResult, setGameResult] = useState<GameResultPayload | null>(null);
   const [gameError, setGameError] = useState<string | null>(null);
+  const [gameNudge, setGameNudge] = useState<GameNudge | null>(null);
   const [presence, setPresence] = useState<PartnerPresence | null>(null);
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [error, setError] = useState<ChatError | null>(null);
@@ -119,6 +124,7 @@ export function useChatSocket({
   const pingTimer = useRef<number | null>(null);
   const typingStopTimer = useRef<number | null>(null);
   const typingClearTimer = useRef<number | null>(null);
+  const nudgeClearTimer = useRef<number | null>(null);
   const lastTypingSent = useRef(0);
   const typingActive = useRef(false);
   const attempts = useRef(0);
@@ -211,6 +217,7 @@ export function useChatSocket({
     setGame(payload.game ?? null);
     setGameResult(null);
     setGameError(null);
+    setGameNudge(null);
     setPresence({ online: payload.partner.online });
     setPartnerTyping(false);
     setMessages((current) => {
@@ -260,6 +267,7 @@ export function useChatSocket({
           setGame(payload.active_match.game ?? null);
           setGameResult(null);
           setGameError(null);
+          setGameNudge(null);
           setPresence({ online: payload.active_match.partner.online });
         } else {
           setMatch(null);
@@ -267,6 +275,7 @@ export function useChatSocket({
           setGame(null);
           setGameResult(null);
           setGameError(null);
+          setGameNudge(null);
           if (pendingJoin.current) {
             sendFrame("queue.join");
           }
@@ -378,6 +387,7 @@ export function useChatSocket({
         setGame(null);
         setGameResult(null);
         setGameError(null);
+        setGameNudge(null);
         clearTypingTimers();
         setEnded({
           matchId: payload.match_id,
@@ -466,6 +476,9 @@ export function useChatSocket({
         const payload = frame.payload as unknown as GameView;
         setGame(payload);
         setGameError(null);
+        setGameNudge((current) =>
+          current && current.gameId === payload.game_id ? current : null,
+        );
         if (frame.type !== "game.state") setGameResult(null);
         return;
       }
@@ -475,6 +488,27 @@ export function useChatSocket({
         setGame(payload);
         setGameResult(payload);
         setGameError(null);
+        return;
+      }
+
+      if (frame.type === "game.nudged") {
+        const payload = frame.payload as {
+          game_id?: string;
+          by_session_id?: string;
+        };
+        if (!payload.game_id || !payload.by_session_id) return;
+        setGameNudge({
+          gameId: payload.game_id,
+          bySessionId: payload.by_session_id,
+          receivedAt: Date.now(),
+        });
+        if (nudgeClearTimer.current !== null) {
+          window.clearTimeout(nudgeClearTimer.current);
+        }
+        nudgeClearTimer.current = window.setTimeout(() => {
+          setGameNudge(null);
+          nudgeClearTimer.current = null;
+        }, 6000);
         return;
       }
 
@@ -646,6 +680,11 @@ export function useChatSocket({
       setGame(null);
       setGameResult(null);
       setGameError(null);
+      setGameNudge(null);
+      if (nudgeClearTimer.current !== null) {
+        window.clearTimeout(nudgeClearTimer.current);
+        nudgeClearTimer.current = null;
+      }
       return;
     }
 
@@ -725,6 +764,7 @@ export function useChatSocket({
     setGame(null);
     setGameResult(null);
     setGameError(null);
+    setGameNudge(null);
     clearTypingTimers();
     const now = new Date().toISOString();
     setSearchStartedAt((current) => current ?? now);
@@ -815,11 +855,18 @@ export function useChatSocket({
     return sendFrame("chat.block", {});
   }, [sendFrame]);
 
-  const inviteGame = useCallback(() => {
-    if (!matchRef.current) return false;
-    setGameError(null);
-    return sendFrame("game.invite", { game: "connect4" });
-  }, [sendFrame]);
+  const inviteGame = useCallback(
+    (gameType: GameType = "connect4", tone?: TodTone) => {
+      if (!matchRef.current) return false;
+      setGameError(null);
+      setGameNudge(null);
+      return sendFrame(
+        "game.invite",
+        tone ? { game: gameType, tone } : { game: gameType },
+      );
+    },
+    [sendFrame],
+  );
 
   const acceptGame = useCallback(
     (gameId: string) => {
@@ -845,9 +892,56 @@ export function useChatSocket({
     [sendFrame],
   );
 
+  const drawCard = useCallback(
+    (gameId: string, mode: TodMode) => {
+      setGameError(null);
+      return sendFrame("game.draw", { game_id: gameId, mode });
+    },
+    [sendFrame],
+  );
+
+  const chooseCard = useCallback(
+    (
+      gameId: string,
+      choice: { promptId?: string; customText?: string },
+    ) => {
+      setGameError(null);
+      return sendFrame("game.choose", {
+        game_id: gameId,
+        ...(choice.promptId
+          ? { prompt_id: choice.promptId }
+          : { custom_text: choice.customText }),
+      });
+    },
+    [sendFrame],
+  );
+
+  const finishRound = useCallback(
+    (gameId: string, status: "done" | "passed") => {
+      setGameError(null);
+      return sendFrame(status === "done" ? "game.done" : "game.pass", {
+        game_id: gameId,
+      });
+    },
+    [sendFrame],
+  );
+
+  const nudgeGame = useCallback(
+    (gameId: string) => {
+      setGameError(null);
+      return sendFrame("game.nudge", { game_id: gameId });
+    },
+    [sendFrame],
+  );
+
   const leaveGame = useCallback(
     (gameId: string) => {
       setGameError(null);
+      if (nudgeClearTimer.current !== null) {
+        window.clearTimeout(nudgeClearTimer.current);
+        nudgeClearTimer.current = null;
+      }
+      setGameNudge(null);
       return sendFrame("game.leave", { game_id: gameId });
     },
     [sendFrame],
@@ -952,6 +1046,7 @@ export function useChatSocket({
     game,
     gameResult,
     gameError,
+    gameNudge,
     presence,
     partnerTyping,
     error,
@@ -968,6 +1063,10 @@ export function useChatSocket({
     acceptGame,
     declineGame,
     moveGame,
+    drawCard,
+    chooseCard,
+    finishRound,
+    nudgeGame,
     leaveGame,
     clearGameError,
     rateChat,

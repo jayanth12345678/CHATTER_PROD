@@ -31,19 +31,22 @@ class ConnectionStatus(StrEnum):
 
 class GameType(StrEnum):
     CONNECT4 = "connect4"
+    TRUTH_OR_DARE = "truth_or_dare"
 
 
 class GameStatus(StrEnum):
     """A game invitation never interrupts the chat on its own.
 
     `invited` is one-sided until the partner accepts. `declined` and `abandoned`
-    end a board without touching the conversation or the rating.
+    end a board without touching the conversation or the rating. `completed`
+    closes a cooperative game (Truth or Dare) that reached its last round.
     """
 
     INVITED = "invited"
     ACTIVE = "active"
     WON = "won"
     DRAW = "draw"
+    COMPLETED = "completed"
     DECLINED = "declined"
     ABANDONED = "abandoned"
 

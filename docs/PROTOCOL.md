@@ -64,11 +64,16 @@ Rules:
 | `chat.report` | `{"category":"...", "note":"...", "block":true\|false}` | yes | Ends the match, saves a moderation report, optionally blocks. |
 | `chat.block` | `{}` | yes | Ends the match and blocks the partner from future pairing. |
 | `vibe.rate` | `{"match_id":"uuid", "verdict":"would"\|"unsure"\|"no", "tags":["funny","kind"]}` | yes | Post-chat note. `tags` is optional, 0–2 curated slugs. Idempotent per match. |
-| `game.invite` | `{"game":"connect4"}` | yes | Offers Connect 4 inside the active chat. One open invite/board per match. |
-| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board with the host to move. |
+| `game.invite` | `{"game":"connect4"\|"truth_or_dare", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/board per match. `tone` is required for Truth or Dare and ignored for Connect 4. |
+| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board. Connect 4 gives the host the first move; Truth or Dare gives the guest the first choice. |
 | `game.decline` | `{"game_id":"uuid"}` | yes | Only the invited guest; closes the invite without touching the chat. |
-| `game.move` | `{"game_id":"uuid", "column":0}` | yes | Column 0–6. The server owns the board, turn order and win detection. |
-| `game.leave` | `{"game_id":"uuid"}` | yes | Either participant closes the open invite or board. |
+| `game.move` | `{"game_id":"uuid", "column":0}` | yes | Connect 4 only. Column 0–6. The server owns the board, turn order and win detection. |
+| `game.draw` | `{"game_id":"uuid", "mode":"truth"\|"dare"}` | yes | Truth or Dare only. The chooser picks a mode; the server deals three curated cards and moves to `picking`. Repeating it in `picking` swaps the mode and re-deals. |
+| `game.choose` | `{"game_id":"uuid", "prompt_id":"uuid"}` or `{"game_id":"uuid", "custom_text":"..."}` | yes | Truth or Dare only. The chooser picks one of the dealt cards or writes a custom prompt (1–180 characters, no links/handles/contact details). Moves to `answering`. |
+| `game.done` | `{"game_id":"uuid"}` | yes | Truth or Dare only. The responder answered or performed the prompt. The round closes and the other person chooses next. |
+| `game.pass` | `{"game_id":"uuid"}` | yes | Truth or Dare only. The responder passes a round. No penalty; the round closes and the other person chooses next. |
+| `game.nudge` | `{"game_id":"uuid"}` | yes | Truth or Dare only. Sends a gentle `game.nudged` event to the other person. Rate-limited to once every 30 s. |
+| `game.leave` | `{"game_id":"uuid"}` | yes | Either participant closes the open invite or board. The chat is unaffected. |
 
 ### Report categories
 
@@ -94,14 +99,17 @@ Rules:
 | `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
 | `connection.ready` | `{connection_id, match_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. `match_id` is the Spark's source match. |
 | `game.invited` | `GameView` | A fresh invite. Both people receive it; the guest can accept or decline. |
-| `game.started` | `GameView` | The guest accepted. Both people receive the same authoritative board. |
-| `game.state` | `GameView` | A move was accepted. Both people receive the new board and next turn. |
-| `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The board closed. The conversation continues. |
+| `game.started` | `GameView` | The guest accepted. Both people receive the same authoritative state. |
+| `game.state` | `GameView` | A move, card, answer, pass or timeout was accepted. Both people receive the new state. |
+| `game.nudged` | `{game_id, by_session_id}` | Truth or Dare only. A nudge from the other person; clients ignore their own. |
+| `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The game closed or completed. The conversation continues. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
 | `error` | `{code, message, retryable, for_seq?, retry_after_ms?}` | Never closes unless documented. |
 | `session.replaced` | `{replaced_by, connection_id}` | Internal pub/sub event. The stale socket closes `4005`. New sockets ignore it. |
 
 ### GameView
+
+Common shape for both games (Connect 4 example):
 
 ```json
 {
@@ -116,13 +124,65 @@ Rules:
   "winner_session_id": null,
   "turn_deadline_at": "2026-12-11T18:00:00Z",
   "started_at": "2026-12-11T17:58:00Z",
-  "ended_at": null
+  "ended_at": null,
+  "truth_or_dare": null
 }
 ```
 
+`status` is `invited`, `active`, `won`, `draw`, `declined`, `abandoned` or
+`completed` (Truth or Dare only). The client never sends a board, prompt text
+for a dealt card, or a winner.
+
+#### Connect 4
+
 `board` is 42 integers, row-major from the bottom row: index `row * 7 + column`,
-`0` empty, `1` host, `2` guest. `status` is `invited`, `active`, `won`, `draw`,
-`declined` or `abandoned`. The client never sends a board or a winner.
+`0` empty, `1` host, `2` guest. `truth_or_dare` is `null`.
+
+#### Truth or Dare
+
+`board` is `[]`, `winner_session_id` is `null`, and `truth_or_dare` carries the
+authoritative round:
+
+```json
+{
+  "tone": "playful",
+  "round": 2,
+  "max_rounds": 6,
+  "phase": "answering",
+  "chooser_session_id": "uuid",
+  "responder_session_id": "uuid",
+  "mode": "truth",
+  "options": [],
+  "prompt": {
+    "id": "playful-truth-03",
+    "mode": "truth",
+    "text": "What is a small thing that instantly makes you trust someone?",
+    "source": "deck"
+  },
+  "history": [
+    {
+      "round": 1,
+      "mode": "dare",
+      "text": "Tell a joke. If they do not laugh, you owe them a truth.",
+      "source": "deck",
+      "status": "done",
+      "actor_session_id": "uuid"
+    }
+  ],
+  "completed_rounds": 1,
+  "passes": 0
+}
+```
+
+`phase` is `choosing`, `picking`, `answering` or `complete`. Only
+`chooser_session_id` may draw or choose; only `responder_session_id` may send
+`game.done` or `game.pass`. `options` has three cards while `phase` is `picking`
+and is empty otherwise. The deck is curated per tone; custom prompts are
+validated by the server and stored in `prompt.text` for reconnect. The round
+deadline is `turn_deadline_at`: 3 minutes to choose or pick, 5 minutes to
+answer. An expired round is auto-passed by the maintenance sweep so two people
+cannot leave a game frozen. A completed game is not ranked and never changes
+rating or Spark eligibility.
 
 ### Partner object
 

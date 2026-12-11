@@ -1,15 +1,17 @@
-"""Small in-chat games. The server owns the board; clients only send a column.
+"""Small in-chat games. The server owns the state; clients only send intentions.
 
 A game belongs to one match and dies with it. Invitations are one-sided until
-accepted, the board is stored as a flat list of 42 cells (0 empty, 1 host,
-2 guest), and no game screen ever becomes a second chat surface: declining or
-leaving a board leaves the conversation exactly where it was.
+accepted, Connect 4 stores a flat list of 42 cells (0 empty, 1 host, 2 guest),
+and Truth or Dare stores an authoritative round in `state`. No game screen ever
+becomes a second chat surface: declining or leaving leaves the conversation
+exactly where it was.
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
@@ -72,6 +74,7 @@ class Game(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
     )
     board: Mapped[list[int]] = mapped_column(JSON, default=list, nullable=False)
+    state: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     turn_session_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("sessions.id", ondelete="SET NULL")
     )

@@ -425,8 +425,64 @@ class VibeRatePayload(BaseModel):
         return unique
 
 
+TodTone = Literal["cozy", "playful", "bold"]
+TodMode = Literal["truth", "dare"]
+TodPhase = Literal["choosing", "picking", "answering", "complete"]
+TodHistoryStatus = Literal["done", "passed", "timeout"]
+
+
+class TodOption(BaseModel):
+    """One card on the table. Only the chooser sees the text in the UI."""
+
+    id: str = Field(min_length=1, max_length=80)
+    mode: TodMode
+    text: str = Field(min_length=1, max_length=300)
+
+
+class TodPrompt(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    mode: TodMode
+    text: str = Field(min_length=1, max_length=180)
+    source: Literal["deck", "custom"]
+
+
+class TodHistory(BaseModel):
+    round: int = Field(ge=1, le=12)
+    mode: TodMode | None
+    text: str = Field(min_length=1, max_length=180)
+    source: Literal["deck", "custom"]
+    status: TodHistoryStatus
+    actor_session_id: UUID | None
+
+
+class TruthOrDareView(BaseModel):
+    """The authoritative round. Clients render it; they never advance it."""
+
+    tone: TodTone
+    round: int = Field(ge=1, le=12)
+    max_rounds: int = Field(ge=1, le=12)
+    phase: TodPhase
+    chooser_session_id: UUID | None
+    responder_session_id: UUID | None
+    mode: TodMode | None
+    options: list[TodOption]
+    prompt: TodPrompt | None
+    history: list[TodHistory]
+    completed_rounds: int = Field(ge=0, le=12)
+    passes: int = Field(ge=0, le=12)
+
+
 class GameInvitePayload(BaseModel):
     game: GameType = GameType.CONNECT4
+    tone: TodTone | None = None
+
+    @model_validator(mode="after")
+    def _tone_is_for_truth_or_dare(self) -> "GameInvitePayload":
+        if self.game == GameType.TRUTH_OR_DARE and self.tone is None:
+            raise ValueError("Truth or Dare needs a tone.")
+        if self.game == GameType.CONNECT4 and self.tone is not None:
+            raise ValueError("A tone is only used by Truth or Dare.")
+        return self
 
 
 class GameIdPayload(BaseModel):
@@ -440,8 +496,28 @@ class GameMovePayload(BaseModel):
     column: int = Field(strict=True, ge=0, le=6)
 
 
+class GameDrawPayload(BaseModel):
+    game_id: UUID
+    mode: TodMode
+
+
+class GameChoosePayload(BaseModel):
+    """A dealt card id or a short custom prompt, never both."""
+
+    game_id: UUID
+    prompt_id: str | None = Field(default=None, min_length=1, max_length=80)
+    custom_text: str | None = Field(default=None, min_length=1, max_length=180)
+
+    @model_validator(mode="after")
+    def _exactly_one_prompt(self) -> "GameChoosePayload":
+        if (self.prompt_id is None) == (self.custom_text is None):
+            raise ValueError("Choose a card or write a prompt.")
+        return self
+
+
 class GameView(BaseModel):
-    """Authoritative board state. Cells are 0 empty, 1 host, 2 guest."""
+    """Authoritative game state. Connect 4 uses `board`; Truth or Dare uses
+    `truth_or_dare`. The server owns both."""
 
     game_id: UUID
     game: GameType
@@ -455,6 +531,7 @@ class GameView(BaseModel):
     turn_deadline_at: datetime | None
     started_at: datetime | None
     ended_at: datetime | None
+    truth_or_dare: TruthOrDareView | None = None
 
 
 class ModerationReportView(BaseModel):
@@ -527,6 +604,11 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "game.accept": GameIdPayload,
     "game.decline": GameIdPayload,
     "game.move": GameMovePayload,
+    "game.draw": GameDrawPayload,
+    "game.choose": GameChoosePayload,
+    "game.done": GameIdPayload,
+    "game.pass": GameIdPayload,
+    "game.nudge": GameIdPayload,
     "game.leave": GameIdPayload,
 }
 
@@ -543,6 +625,11 @@ ACKED_EVENTS = frozenset(
         "game.accept",
         "game.decline",
         "game.move",
+        "game.draw",
+        "game.choose",
+        "game.done",
+        "game.pass",
+        "game.nudge",
         "game.leave",
     }
 )

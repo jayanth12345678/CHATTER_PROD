@@ -4,6 +4,7 @@ import {
   DoorOpen,
   Flag,
   Gamepad2,
+  Grid3x3,
   Link2,
   MoreHorizontal,
   ShieldCheck,
@@ -20,14 +21,24 @@ import { formatDuration } from "../../lib/format";
 import type {
   ChatMatch,
   ChatMessage,
+  GameNudge,
   GameResultPayload,
+  GameType,
   GameView,
+  TodMode,
+  TodTone,
 } from "../../lib/types";
 import { useElapsedSeconds } from "../../hooks/useElapsedSeconds";
 import { Avatar } from "../Avatar";
-import { ConnectFourDialog, GameInviteBar } from "./ConnectFour";
+import { ConnectFourDialog } from "./ConnectFour";
+import { GameBar } from "./GameBar";
 import { IcebreakerDeck } from "./IcebreakerDeck";
 import { PresenceNotice } from "./PresenceNotice";
+import {
+  TruthOrDareDialog,
+  TodToneDialog,
+  type TodChoice,
+} from "./TruthOrDare";
 
 const MAX_MESSAGE = 800;
 
@@ -51,10 +62,15 @@ export function ChatConversation({
   game,
   gameResult,
   gameError,
+  gameNudge,
   onInviteGame,
   onAcceptGame,
   onDeclineGame,
   onMoveGame,
+  onDrawCard,
+  onChooseCard,
+  onFinishRound,
+  onNudgeGame,
   onLeaveGame,
   onClearGameError,
 }: {
@@ -77,10 +93,15 @@ export function ChatConversation({
   game: GameView | null;
   gameResult: GameResultPayload | null;
   gameError: string | null;
-  onInviteGame: () => boolean;
+  gameNudge: GameNudge | null;
+  onInviteGame: (game: GameType, tone?: TodTone) => boolean;
   onAcceptGame: (gameId: string) => boolean;
   onDeclineGame: (gameId: string) => boolean;
   onMoveGame: (gameId: string, column: number) => boolean;
+  onDrawCard: (gameId: string, mode: TodMode) => boolean;
+  onChooseCard: (gameId: string, choice: TodChoice) => boolean;
+  onFinishRound: (gameId: string, status: "done" | "passed") => boolean;
+  onNudgeGame: (gameId: string) => boolean;
   onLeaveGame: (gameId: string) => boolean;
   onClearGameError: () => void;
 }) {
@@ -88,13 +109,27 @@ export function ChatConversation({
   const [menuOpen, setMenuOpen] = useState(false);
   const [deckOpen, setDeckOpen] = useState(false);
   const [gameOpen, setGameOpen] = useState(false);
+  const [todPickerOpen, setTodPickerOpen] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const elapsed = useElapsedSeconds(match.startedAt);
   const partnerOnline = presence?.online ?? match.partner.online;
   const liveGame = gamesEnabled ? game : null;
+  const liveTod =
+    liveGame?.game === "truth_or_dare" ? liveGame.truth_or_dare ?? null : null;
   const openBoard = Boolean(liveGame && liveGame.status === "active");
+  const gameOpenable = Boolean(
+    liveGame && (liveGame.status === "invited" || liveGame.status === "active"),
+  );
+  const openGameLabel =
+    liveGame?.game === "truth_or_dare"
+      ? liveGame.status === "invited"
+        ? "Truth or Dare invite"
+        : "Open Truth or Dare"
+      : liveGame?.status === "invited"
+        ? "Connect 4 invite"
+        : "Open Connect 4";
 
   useEffect(() => {
     // Accepting the invite publishes game.started for both people; opening the
@@ -103,23 +138,35 @@ export function ChatConversation({
     if (openBoard) setGameOpen(true);
   }, [openBoard, game?.game_id]);
 
-  const gameMenuLabel =
-    liveGame?.status === "active"
-      ? "Open Connect 4"
-      : liveGame?.status === "invited"
-        ? "Connect 4 invite"
-        : liveGame
-          ? "Connect 4 result"
-          : "Play Connect 4";
+  useEffect(() => {
+    // Answering belongs in the conversation. When a prompt lands, step out of
+    // the panel so the composer is the focus; the compact bar keeps the prompt.
+    if (liveTod?.phase === "answering") setGameOpen(false);
+  }, [game?.game_id, liveTod?.phase]);
 
-  const chooseGame = () => {
+  useEffect(() => {
+    // A finished game is a small shared moment; show the recap once.
+    if (liveTod?.phase === "complete") setGameOpen(true);
+  }, [game?.game_id, liveTod?.phase]);
+
+  const openCurrentGame = () => {
     setMenuOpen(false);
     onClearGameError();
-    if (liveGame && liveGame.status !== "declined" && liveGame.status !== "abandoned") {
-      setGameOpen(true);
-      return;
-    }
-    onInviteGame();
+    setGameOpen(true);
+  };
+
+  const startConnectFour = () => {
+    setMenuOpen(false);
+    onClearGameError();
+    setGameOpen(false);
+    onInviteGame("connect4");
+  };
+
+  const startTruthOrDare = () => {
+    setMenuOpen(false);
+    onClearGameError();
+    setGameOpen(false);
+    setTodPickerOpen(true);
   };
 
   useEffect(() => {
@@ -196,6 +243,14 @@ export function ChatConversation({
 
   const usePrompt = (prompt: string) => {
     setDraft(prompt);
+    window.requestAnimationFrame(() => {
+      resize();
+      textareaRef.current?.focus();
+    });
+  };
+
+  const answerInChat = () => {
+    setGameOpen(false);
     window.requestAnimationFrame(() => {
       resize();
       textareaRef.current?.focus();
@@ -279,10 +334,39 @@ export function ChatConversation({
                   Block {match.partner.display_name}
                 </button>
                 {gamesEnabled ? (
-                  <button type="button" role="menuitem" onClick={chooseGame}>
-                    <Gamepad2 size={15} aria-hidden />
-                    {gameMenuLabel}
-                  </button>
+                  gameOpenable ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={openCurrentGame}
+                    >
+                      {liveGame?.game === "truth_or_dare" ? (
+                        <Sparkles size={15} aria-hidden />
+                      ) : (
+                        <Gamepad2 size={15} aria-hidden />
+                      )}
+                      {openGameLabel}
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={startConnectFour}
+                      >
+                        <Grid3x3 size={15} aria-hidden />
+                        Play Connect 4
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={startTruthOrDare}
+                      >
+                        <Sparkles size={15} aria-hidden />
+                        Play Truth or Dare
+                      </button>
+                    </>
+                  )
                 ) : null}
                 <span className="chat-menu-divider" aria-hidden />
                 <button
@@ -309,10 +393,12 @@ export function ChatConversation({
       />
 
       {gamesEnabled ? (
-        <GameInviteBar
+        <GameBar
           game={liveGame}
           selfId={selfId}
           partnerName={match.partner.display_name}
+          nudge={gameNudge}
+          error={gameError}
           onAccept={(gameId) => onAcceptGame(gameId)}
           onDecline={(gameId) => onDeclineGame(gameId)}
           onLeave={(gameId) => onLeaveGame(gameId)}
@@ -320,6 +406,10 @@ export function ChatConversation({
             onClearGameError();
             setGameOpen(true);
           }}
+          onDone={(gameId) => onFinishRound(gameId, "done")}
+          onPass={(gameId) => onFinishRound(gameId, "passed")}
+          onNudge={(gameId) => onNudgeGame(gameId)}
+          onAnswerInChat={answerInChat}
         />
       ) : null}
 
@@ -445,30 +535,86 @@ export function ChatConversation({
       />
 
       {gamesEnabled ? (
-        <ConnectFourDialog
-          open={gameOpen}
-          game={liveGame}
-          result={gameResult}
-          selfId={selfId}
-          partnerName={match.partner.display_name}
-          error={gameError}
-          onMove={(gameId, column) => onMoveGame(gameId, column)}
-          onAccept={(gameId) => {
-            if (onAcceptGame(gameId)) setGameOpen(true);
-          }}
-          onDecline={(gameId) => {
-            onDeclineGame(gameId);
-            setGameOpen(false);
-          }}
-          onLeave={(gameId) => {
-            if (onLeaveGame(gameId)) setGameOpen(false);
-          }}
-          onInvite={() => {
-            onClearGameError();
-            onInviteGame();
-          }}
-          onClose={() => setGameOpen(false)}
-        />
+        <>
+          <TodToneDialog
+            open={todPickerOpen}
+            partnerName={match.partner.display_name}
+            error={gameError}
+            onClose={() => {
+              setTodPickerOpen(false);
+              onClearGameError();
+            }}
+            onInvite={(tone) => {
+              const sent = onInviteGame("truth_or_dare", tone);
+              if (sent) setTodPickerOpen(false);
+            }}
+          />
+
+          <TruthOrDareDialog
+            open={gameOpen && liveGame?.game === "truth_or_dare"}
+            game={liveGame?.game === "truth_or_dare" ? liveGame : null}
+            result={gameResult}
+            selfId={selfId}
+            partnerName={match.partner.display_name}
+            error={gameError}
+            nudge={gameNudge}
+            onDraw={(gameId, mode) => onDrawCard(gameId, mode)}
+            onChoose={(gameId, choice) => onChooseCard(gameId, choice)}
+            onDone={(gameId) => onFinishRound(gameId, "done")}
+            onPass={(gameId) => onFinishRound(gameId, "passed")}
+            onAccept={(gameId) => {
+              const sent = onAcceptGame(gameId);
+              if (sent) setGameOpen(true);
+              return sent;
+            }}
+            onDecline={(gameId) => {
+              const sent = onDeclineGame(gameId);
+              setGameOpen(false);
+              return sent;
+            }}
+            onLeave={(gameId) => {
+              if (onLeaveGame(gameId)) {
+                setGameOpen(false);
+                return true;
+              }
+              return false;
+            }}
+            onNudge={(gameId) => onNudgeGame(gameId)}
+            onPlayAgain={(tone) => onInviteGame("truth_or_dare", tone)}
+            onAnswerInChat={answerInChat}
+            onClose={() => {
+              setGameOpen(false);
+              onClearGameError();
+            }}
+          />
+
+          {liveGame?.game !== "truth_or_dare" ? (
+            <ConnectFourDialog
+              open={gameOpen}
+              game={liveGame}
+              result={gameResult}
+              selfId={selfId}
+              partnerName={match.partner.display_name}
+              error={gameError}
+              onMove={(gameId, column) => onMoveGame(gameId, column)}
+              onAccept={(gameId) => {
+                if (onAcceptGame(gameId)) setGameOpen(true);
+              }}
+              onDecline={(gameId) => {
+                onDeclineGame(gameId);
+                setGameOpen(false);
+              }}
+              onLeave={(gameId) => {
+                if (onLeaveGame(gameId)) setGameOpen(false);
+              }}
+              onInvite={() => {
+                onClearGameError();
+                onInviteGame("connect4");
+              }}
+              onClose={() => setGameOpen(false)}
+            />
+          ) : null}
+        </>
       ) : null}
     </div>
   );
