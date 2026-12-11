@@ -17,12 +17,13 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Presence + disconnect grace | ✅ | 30s grace, partner-lost handling, replay |
 | Report / block / evidence | ✅ | moderation repository, block-aware matching |
 | Themes | ✅ | classic / christmas / midnight |
-| Onboarding | ✅ | name + consent, suggestions, validation |
+| Onboarding | ✅ | one-screen quick start: name, 18+, house rules; optional vibe/preferences |
 | Conversation Deck (icebreakers) | ✅ v1 | 36 curated prompts, 3 tones, session-required API, composer icon |
 | Quiet chat screen | ✅ | one header, one menu, one composer; safety drawer closed by default |
 | Interests / vibe / intent | ✅ v1 | 16 curated interests, 5 intents, 5 moods; onboarding step; in match intro |
 | Match preferences + Safe Lane | ✅ v1 | mutual gender filter, opt-in fallback, report/block-aware Safe Lane priority |
 | Positive stamps + Spark | ✅ v1 | private would-again note, 2 curated stamps, mutual-only Spark with 7-day expiry |
+| Retention | ✅ | no inbox; `scripts/retention.py` purges ended matches/messages after 30 days, reports after 180; Spark 7 days |
 | Saved connections + streaks | ⬜ | design in blueprint 04 |
 | Games | ⬜ | Connect 4 first |
 | Echoes wall | ⬜ | text + human review first |
@@ -31,6 +32,36 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Quick-start entry + stranger-only clarity
+
+**Problem:** the first-time path had four steps and a wall of copy. The product is
+one anonymous conversation; the entry should feel like one too.
+
+**What shipped:**
+
+- `/chat` onboarding is now one screen: a prefilled name with a reroll button, an
+  18+ confirmation, one house-rules acceptance (Terms, Privacy and Guidelines open
+  in place), and “Start chatting”. No progress bar, no name-suggestion chips, and
+  no forced vibe or preference step.
+- Vibe, intent, mood and match preferences are optional behind one disclosure. They
+  write to the same validated server fields as before.
+- The primary CTA now auto-queues. `/chat?start=1` is consumed once, removed from
+  the URL, and used by the landing, header, footer, legal and 404 links. A new
+  session goes straight to “finding someone” instead of stopping at the lobby.
+- The landing hero has one clear action, and the scrolling marquee was removed.
+- Stranger-only stays: no inbox, follow, connections, searchable history or public
+  profile. The lobby still offers only “Meet a stranger”.
+- Storage note: a rating does not store message text. It stores the anonymous
+  session IDs, verdict, and zero to two curated stamps; the display name remains on
+  the session. `backend/scripts/retention.py` deletes ended matches and their
+  messages after 30 days, reports after 180, and Sparks expire after 7 days. Keep
+  that retention command scheduled daily in production.
+
+**Verified (2026-12-11):** `ruff check app tests` clean; **57 backend tests passed**
+against real Postgres + Redis; `npm run build` passes.
 
 ---
 
@@ -190,10 +221,11 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 ## Next (in order)
 
-1. Connections + shared streak.
-2. Games (Connect 4, This or That, Would You Rather).
-3. Echoes wall (text, human review).
-4. Theme Studio + PWA/push.
+1. Stranger-only flow review: entry, matching wait, first minute, ending.
+2. Connections + shared streak (only after the flow is approved).
+3. Games (Connect 4, This or That, Would You Rather).
+4. Echoes wall (text, human review).
+5. Theme Studio + PWA/push.
 
 ---
 

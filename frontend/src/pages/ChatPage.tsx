@@ -1,5 +1,5 @@
 import { ShieldCheck } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { EndedPanel } from "../components/chat/EndedPanel";
 import { ChatConversation } from "../components/chat/ChatConversation";
@@ -48,8 +48,10 @@ export function ChatPage() {
     sessionInvalid,
   } = useSession();
   const { push } = useToast();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const initialPrompt = (searchParams.get("prompt") ?? "").slice(0, 800);
+  const autoStart = searchParams.get("start") === "1";
+  const autoStarted = useRef(false);
 
   const handleConsentRequired = useCallback(() => {
     void refreshSession();
@@ -69,6 +71,29 @@ export function ChatPage() {
     onSessionInvalid: handleInvalid,
     onConsentRequired: handleConsentRequired,
   });
+
+  const { clearError, joinQueue } = socket;
+  // Consume the quick-start flag exactly once. Removing it from the URL keeps a
+  // later refresh from silently re-queuing someone who already found a match.
+  useEffect(() => {
+    if (!autoStart || autoStarted.current) return;
+    if (loading || !legal || !me?.session.consent_current) return;
+    autoStarted.current = true;
+    clearError();
+    joinQueue();
+    const next = new URLSearchParams(searchParams);
+    next.delete("start");
+    setSearchParams(next, { replace: true });
+  }, [
+    autoStart,
+    clearError,
+    joinQueue,
+    legal,
+    loading,
+    me,
+    searchParams,
+    setSearchParams,
+  ]);
 
   useEffect(() => {
     if (socket.spark || socket.rating.status === "sent") {

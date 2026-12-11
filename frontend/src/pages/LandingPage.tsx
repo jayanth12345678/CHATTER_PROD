@@ -20,18 +20,6 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useStats } from "../hooks/useStats";
 import { STARTER_PROMPTS } from "../lib/chatCopy";
 
-const MARQUEE = [
-  "No profiles",
-  "No swipes",
-  "One conversation at a time",
-  "Kindness required",
-  "18+ only",
-  "Leave whenever",
-  "No photos",
-  "Strangers, not followers",
-  "End or block anytime",
-];
-
 const FAQ = [
   {
     question: "Is Chatter really anonymous?",
@@ -112,18 +100,13 @@ export function LandingPage() {
             Stay a <span className="hl serif-italic">stranger.</span>
           </h1>
           <p className="hero-lede">
-            Anonymous one-to-one chat for adults. No account, no photos, no
-            follower count. Just you, one other person, and whatever you feel
-            like talking about.
+            One anonymous conversation with one adult. No account, no photos,
+            no history to keep up with.
           </p>
           <div className="hero-actions">
-            <Link to="/chat" className="btn btn-primary btn-lg">
-              Meet someone
+            <Link to="/chat?start=1" className="btn btn-primary btn-lg">
+              Start chatting
               <ArrowUpRight size={18} aria-hidden />
-            </Link>
-            <Link to="/legal/guidelines" className="btn btn-ghost btn-lg">
-              Read the house rules
-              <ArrowRight size={17} aria-hidden />
             </Link>
           </div>
           <ul className="trust-list" aria-label="What to expect">
@@ -222,17 +205,6 @@ export function LandingPage() {
         </div>
       </section>
 
-      <div className="ribbon" aria-hidden>
-        <div className="ribbon-track">
-          {[...MARQUEE, ...MARQUEE].map((item, index) => (
-            <span key={`${item}-${index}`}>
-              {item}
-              <i>✦</i>
-            </span>
-          ))}
-        </div>
-      </div>
-
       <section className="section container" id="how-it-works">
         <div className="section-head">
           <span className="eyebrow">
@@ -264,7 +236,7 @@ export function LandingPage() {
           })}
         </div>
         <div className="how-foot">
-          <Link to="/chat" className="btn btn-ink">
+          <Link to="/chat?start=1" className="btn btn-ink">
             Take me to the queue
             <ArrowUpRight size={16} aria-hidden />
           </Link>
@@ -355,7 +327,7 @@ export function LandingPage() {
               “Hi” is a perfectly good start — but if your mind goes blank, steal
               one of these. Nobody is keeping score.
             </p>
-            <Link to="/chat" className="btn btn-primary">
+            <Link to="/chat?start=1" className="btn btn-primary">
               Get a stranger
               <ArrowUpRight size={16} aria-hidden />
             </Link>
@@ -366,7 +338,7 @@ export function LandingPage() {
           <div className="prompt-stack">
             {STARTER_PROMPTS.map((prompt, index) => (
               <Link
-                to={`/chat?prompt=${encodeURIComponent(prompt)}`}
+                to={`/chat?start=1&prompt=${encodeURIComponent(prompt)}`}
                 className={`prompt-idea prompt-tint-${index + 1}`}
                 key={prompt}
               >
@@ -426,8 +398,8 @@ export function LandingPage() {
             No bio. No audition. Just a stranger and a first message. You can
             end it whenever you like.
           </p>
-          <Link to="/chat" className="btn btn-ink btn-lg">
-            Meet a stranger
+          <Link to="/chat?start=1" className="btn btn-ink btn-lg">
+            Start a chat
             <ArrowUpRight size={18} aria-hidden />
           </Link>
           <span className="cta-note mono">
