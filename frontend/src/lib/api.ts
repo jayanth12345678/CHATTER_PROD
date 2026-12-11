@@ -7,6 +7,7 @@ import type {
   PublicStats,
   SessionCreateInput,
   SessionMe,
+  VibeCatalog,
 } from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
@@ -141,6 +142,10 @@ export const api = {
   icebreakers(tone: IcebreakerTone, limit = 8): Promise<IcebreakerDeck> {
     const params = new URLSearchParams({ tone, limit: String(limit) });
     return request<IcebreakerDeck>(`/v1/icebreakers?${params.toString()}`);
+  },
+
+  vibes(): Promise<VibeCatalog> {
+    return request<VibeCatalog>("/v1/vibes");
   },
 };
 

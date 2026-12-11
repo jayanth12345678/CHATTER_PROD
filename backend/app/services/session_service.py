@@ -30,11 +30,13 @@ from app.schemas import (
     SessionCreateRequest,
     SessionMe,
     SessionView,
+    VibeView,
 )
 from app.services.legal_service import LegalService
 from app.services.match_lifecycle import MatchLifecycle
 from app.services.presence_service import PresenceService
 from app.services.rate_limit import RateLimiter
+from app.services.vibe_service import VibeService
 from app.settings import Settings, get_settings
 
 logger = logging.getLogger("chatter.sessions")
@@ -69,6 +71,9 @@ class SessionService:
             display_name=payload.display_name,
             expires_at=now + timedelta(days=self._settings.session_ttl_days),
             documents=documents,
+            interests=[interest.value for interest in payload.interests],
+            intent=payload.intent.value if payload.intent else None,
+            mood=payload.mood.value if payload.mood else None,
         )
         try:
             await db.commit()
@@ -118,8 +123,19 @@ class SessionService:
                 expires_at=session.expires_at,
                 consent_current=consent_current,
                 missing_consents=missing,
+                vibe=await self._vibe_view(db, session),
             ),
             active_match=active,
+        )
+
+    async def _vibe_view(
+        self, db: AsyncSession, session: AnonymousSession
+    ) -> VibeView:
+        interests = await SessionRepository(db).interests_for(session.id)
+        return VibeService().view(
+            intent=session.intent,
+            mood=session.mood,
+            interests=interests,
         )
 
     async def active_match_view(
@@ -139,7 +155,11 @@ class SessionService:
         return ActiveMatchView(
             match_id=match.id,
             started_at=match.started_at,
-            partner=PartnerView(display_name=partner.display_name, online=online),
+            partner=PartnerView(
+                display_name=partner.display_name,
+                online=online,
+                vibe=await self._vibe_view(db, partner),
+            ),
         )
 
     async def reaccept(

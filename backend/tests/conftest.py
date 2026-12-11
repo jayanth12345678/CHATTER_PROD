@@ -189,23 +189,23 @@ def make_session(
     required: list[str] | None = None,
     versions: dict[str, str] | None = None,
     identity: str | None = None,
+    vibe: dict | None = None,
 ) -> tuple[httpx.Client, dict]:
     if required is None or versions is None:
         required, versions, _ = legal_versions()
     http = httpx.Client(base_url=BASE_URL, timeout=10.0)
     headers = {"X-Forwarded-For": identity or f"10.0.0.{abs(hash(name)) % 250 + 1}"}
-    response = http.post(
-        "/v1/sessions",
-        headers=headers,
-        json={
-            "display_name": name,
-            "age_confirmed": True,
-            "guidelines_accepted": True,
-            "accepted": [
-                {"slug": slug, "version": versions[slug]} for slug in (required or [])
-            ],
-        },
-    )
+    body = {
+        "display_name": name,
+        "age_confirmed": True,
+        "guidelines_accepted": True,
+        "accepted": [
+            {"slug": slug, "version": versions[slug]} for slug in (required or [])
+        ],
+    }
+    if vibe:
+        body.update(vibe)
+    response = http.post("/v1/sessions", headers=headers, json=body)
     if response.status_code != 201:
         http.close()
         raise AssertionError(

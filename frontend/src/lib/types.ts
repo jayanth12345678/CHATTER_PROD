@@ -35,9 +35,32 @@ export interface Acceptance {
   version: string;
 }
 
+export interface VibeView {
+  interests: string[];
+  intent: string | null;
+  mood: string | null;
+}
+
+export interface VibeInterestOption {
+  slug: string;
+  label: string;
+}
+
+export interface VibeOption {
+  value: string;
+  label: string;
+}
+
+export interface VibeCatalog {
+  interests: VibeInterestOption[];
+  intents: VibeOption[];
+  moods: VibeOption[];
+}
+
 export interface PartnerView {
   display_name: string;
   online: boolean;
+  vibe?: VibeView;
 }
 
 export interface ActiveMatch {
@@ -52,6 +75,7 @@ export interface SessionView {
   expires_at: string;
   consent_current: boolean;
   missing_consents: string[];
+  vibe?: VibeView;
 }
 
 export interface SessionMe {
@@ -85,6 +109,9 @@ export interface SessionCreateInput {
   age_confirmed: boolean;
   guidelines_accepted: boolean;
   accepted: Acceptance[];
+  interests?: string[];
+  intent?: string;
+  mood?: string;
 }
 
 export interface Envelope<T = Record<string, unknown>> {

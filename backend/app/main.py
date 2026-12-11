@@ -12,7 +12,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.routes import health, icebreakers, legal, presence, sessions, ws
+from app.api.routes import (
+    health,
+    icebreakers,
+    legal,
+    presence,
+    sessions,
+    vibes,
+    ws,
+)
 from app.core.errors import AppError
 from app.core.logging import configure_logging
 from app.core.middleware import (
@@ -170,6 +178,7 @@ def create_app() -> FastAPI:
     app.include_router(legal.router)
     app.include_router(presence.router)
     app.include_router(sessions.router)
+    app.include_router(vibes.router)
     app.include_router(ws.router)
 
     dist = settings.frontend_dist_path

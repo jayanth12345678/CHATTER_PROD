@@ -5,7 +5,15 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import (
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    SmallInteger,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.security import now_utc
@@ -48,6 +56,27 @@ class AnonymousSession(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     )
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     end_reason: Mapped[str | None] = mapped_column(String(32))
+    intent: Mapped[str | None] = mapped_column(String(16))
+    mood: Mapped[str | None] = mapped_column(String(16))
+
+
+class SessionInterest(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+    """Ordered vibe tags for one session. Curated slugs only, deleted with the session."""
+
+    __tablename__ = "session_interests"
+    __table_args__ = (
+        UniqueConstraint(
+            "session_id", "slug", name="uq_session_interests_session_slug"
+        ),
+        Index("ix_session_interests_session_id", "session_id"),
+        Index("ix_session_interests_slug", "slug"),
+    )
+
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    slug: Mapped[str] = mapped_column(String(24), nullable=False)
+    position: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False)
 
 
 class Consent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):

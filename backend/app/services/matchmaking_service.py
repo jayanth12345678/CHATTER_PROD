@@ -20,11 +20,12 @@ from app.models.sessions import AnonymousSession
 from app.realtime.channels import publish, user_channel
 from app.repositories.matches import MatchRepository
 from app.repositories.sessions import SessionRepository
-from app.schemas import PublicStats
+from app.schemas import PublicStats, VibeView
 from app.services.legal_service import LegalService
 from app.services.match_lifecycle import MatchLifecycle
 from app.services.presence_service import QUEUE_KEY, PresenceService
 from app.services.rate_limit import RateLimiter
+from app.services.vibe_service import VibeService
 from app.settings import Settings, get_settings
 
 logger = logging.getLogger("chatter.matchmaking")
@@ -64,17 +65,22 @@ class MatchSnapshot:
     match: Match
     partner: AnonymousSession
     partner_online: bool
+    partner_vibe: VibeView
     messages: list[Message]
     viewer_session_id: uuid.UUID
+
+    def partner_payload(self) -> dict:
+        return {
+            "display_name": self.partner.display_name,
+            "online": self.partner_online,
+            "vibe": self.partner_vibe.model_dump(),
+        }
 
     def payload(self) -> dict:
         return {
             "match_id": self.match.id,
             "started_at": self.match.started_at,
-            "partner": {
-                "display_name": self.partner.display_name,
-                "online": self.partner_online,
-            },
+            "partner": self.partner_payload(),
             "messages": [
                 {
                     "message_id": message.seq,
@@ -304,7 +310,8 @@ class MatchmakingService:
         match = await repo.get_active_for(session_id)
         if match is None:
             return None
-        partner = await SessionRepository(db).partner_for(match, session_id)
+        sessions = SessionRepository(db)
+        partner = await sessions.partner_for(match, session_id)
         if partner is None:
             return None
         try:
@@ -312,10 +319,16 @@ class MatchmakingService:
         except RedisError:
             online = False
         messages = await repo.history(match.id, limit=history_limit)
+        vibe = VibeService().view(
+            intent=partner.intent,
+            mood=partner.mood,
+            interests=await sessions.interests_for(partner.id),
+        )
         return MatchSnapshot(
             match=match,
             partner=partner,
             partner_online=online,
+            partner_vibe=vibe,
             messages=messages,
             viewer_session_id=session_id,
         )

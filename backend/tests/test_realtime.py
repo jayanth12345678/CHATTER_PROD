@@ -34,6 +34,7 @@ def open_socket(http, name: str) -> Socket:
     socket.send("hello", {"client_version": "1.0"})
     hello = socket.until("hello.ack")
     assert hello["payload"]["session"]["display_name"]
+    socket.hello = hello
     return socket
 
 
@@ -171,6 +172,66 @@ def test_report_and_block_end_the_match_and_leave_a_record():
         assert block_count >= 1
     finally:
         for socket in (a, b):
+            if socket is not None:
+                socket.close()
+        http_a.close()
+        http_b.close()
+
+
+def test_match_payload_carries_partner_vibe_and_survives_resume():
+    http_a, _ = make_session(
+        "VibeReconA",
+        vibe={
+            "interests": ["music", "films", "games"],
+            "intent": "deep",
+            "mood": "curious",
+        },
+    )
+    http_b, _ = make_session(
+        "VibeReconB",
+        vibe={
+            "interests": ["books", "nature", "animals"],
+            "intent": "friends",
+            "mood": "cozy",
+        },
+    )
+    a = b = a2 = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+
+        a.send("queue.join")
+        a.until("queue.joined")
+        b.send("queue.join")
+        matched_b = b.until("queue.matched")
+        matched_a = a.until("queue.matched")
+
+        assert matched_a["payload"]["partner"]["vibe"] == {
+            "interests": ["Books", "Nature", "Animals"],
+            "intent": "making friends",
+            "mood": "cozy",
+        }
+        assert matched_b["payload"]["partner"]["vibe"] == {
+            "interests": ["Music", "Films & TV", "Games"],
+            "intent": "deep talks",
+            "mood": "curious",
+        }
+
+        a.close()
+        a = None
+        b.until("presence.update")
+
+        a2 = open_socket(http_a, "A2")
+        active = a2.hello["payload"]["active_match"]
+        assert active["partner"]["vibe"]["intent"] == "making friends"
+        resumed = a2.until("match.resumed")
+        assert resumed["payload"]["partner"]["vibe"] == {
+            "interests": ["Books", "Nature", "Animals"],
+            "intent": "making friends",
+            "mood": "cozy",
+        }
+    finally:
+        for socket in (a, a2, b):
             if socket is not None:
                 socket.close()
         http_a.close()

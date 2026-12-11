@@ -19,7 +19,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Onboarding | ✅ | name + consent, suggestions, validation |
 | Conversation Deck (icebreakers) | ✅ v1 | 36 curated prompts, 3 tones, session-required API, composer icon |
 | Quiet chat screen | ✅ | one header, one menu, one composer; safety drawer closed by default |
-| Interests / vibe / intent | ⬜ | next product layer |
+| Interests / vibe / intent | ✅ v1 | 16 curated interests, 5 intents, 5 moods; onboarding step; in match intro |
 | Gender preference + Safe Lane | ⬜ | design in blueprint 04 |
 | Positive stamps + Spark | ⬜ | design in blueprint 04 |
 | Saved connections + streaks | ⬜ | design in blueprint 04 |
@@ -30,6 +30,34 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Vibe onboarding v1
+
+**Problem:** two strangers with no shared context spend the first minute on
+“hey / hi / asl”. A small, curated vibe gives them a real first line without
+creating a public profile.
+
+**What shipped:**
+
+- Backend `GET /v1/vibes` (public catalog, `no-store`) and optional vibe fields on
+  `POST /v1/sessions`: 3–5 interests, one intent, one mood.
+- Curated taxonomy only: 16 interest slugs, 5 intents, 5 moods, labels resolved on
+  the server. No free text, no moderation surface, no extra table for intent/mood.
+- `session_interests` table (`session_id`, `slug`, `position`) + Alembic migration;
+  interests are deleted with the session.
+- `GET /v1/sessions/me` returns the session’s own vibe; every `partner` object in
+  `queue.matched`, `match.resumed`, and `hello.ack.active_match` carries the
+  partner’s display-ready vibe. It is never searchable or public.
+- Frontend onboarding now has a real “Your vibe” step with chips, a 3–5 counter,
+  intent/mood pickers, and “Skip for now”. The chat empty state stays one line plus
+  one “Need a first line?” button.
+- Tests: 4 unit tests for the taxonomy/view mapping + 3 HTTP tests for the catalog,
+  storage, and validation; a realtime test proves the vibe survives resume.
+
+**Verified:** `ruff check app tests` clean; vibe + icebreaker unit tests pass.
+Full integration suite needs Docker; run it before shipping the next slice.
 
 ---
 
@@ -64,14 +92,14 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 ## Next (in order)
 
-1. Vibe onboarding v1: interests, intent, mood; show in match intro.
-2. Matching v1: weighted interest/intent compatibility over longest-wait.
-3. Preferences: gender, looking-for, fallback, Safe Lane.
-4. Positive stamps + Spark.
-5. Connections + shared streak.
-6. Games (Connect 4, This or That, Would You Rather).
-7. Echoes wall (text, human review).
-8. Theme Studio + PWA/push.
+1. Matching compatibility v1: weighted interest/intent/mood score over longest-wait,
+   with a human match intro sentence.
+2. Preferences: gender, looking-for, fallback, Safe Lane.
+3. Positive stamps + Spark.
+4. Connections + shared streak.
+5. Games (Connect 4, This or That, Would You Rather).
+6. Echoes wall (text, human review).
+7. Theme Studio + PWA/push.
 
 ---
 

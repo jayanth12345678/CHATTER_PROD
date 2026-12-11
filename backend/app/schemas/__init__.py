@@ -4,10 +4,15 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.security import validate_display_name
-from app.models.enums import ReportCategory
+from app.models.enums import (
+    InterestSlug,
+    ReportCategory,
+    VibeIntent,
+    VibeMood,
+)
 
 IcebreakerTone = Literal["cozy", "playful", "deep"]
 
@@ -65,11 +70,34 @@ class SessionCreateRequest(BaseModel):
     age_confirmed: bool
     guidelines_accepted: bool
     accepted: list[Acceptance] = Field(min_length=1, max_length=12)
+    interests: list[InterestSlug] = Field(default_factory=list, max_length=5)
+    intent: VibeIntent | None = None
+    mood: VibeMood | None = None
 
     @field_validator("display_name")
     @classmethod
     def _clean_name(cls, value: str) -> str:
         return validate_display_name(value)
+
+    @field_validator("interests")
+    @classmethod
+    def _dedupe_interests(cls, value: list[InterestSlug]) -> list[InterestSlug]:
+        unique: list[InterestSlug] = []
+        for item in value:
+            if item not in unique:
+                unique.append(item)
+        return unique
+
+    @model_validator(mode="after")
+    def _complete_vibe(self) -> "SessionCreateRequest":
+        """Vibe is optional, but a half-filled vibe is never stored."""
+        if not self.interests and self.intent is None and self.mood is None:
+            return self
+        if not 3 <= len(self.interests) <= 5:
+            raise ValueError("Pick between 3 and 5 interests.")
+        if self.intent is None or self.mood is None:
+            raise ValueError("Choose what you are here for and a mood.")
+        return self
 
     @field_validator("age_confirmed")
     @classmethod
@@ -99,9 +127,34 @@ class SessionPatchRequest(BaseModel):
         return validate_display_name(value)
 
 
+class VibeInterestOption(BaseModel):
+    slug: InterestSlug
+    label: str
+
+
+class VibeOption(BaseModel):
+    value: str
+    label: str
+
+
+class VibeCatalog(BaseModel):
+    interests: list[VibeInterestOption]
+    intents: list[VibeOption]
+    moods: list[VibeOption]
+
+
+class VibeView(BaseModel):
+    """Display-ready vibe. Labels only, so no free text ever reaches the wire."""
+
+    interests: list[str] = Field(default_factory=list)
+    intent: str | None = None
+    mood: str | None = None
+
+
 class PartnerView(BaseModel):
     display_name: str
     online: bool
+    vibe: VibeView = Field(default_factory=VibeView)
 
 
 class ActiveMatchView(BaseModel):
@@ -116,6 +169,7 @@ class SessionView(BaseModel):
     expires_at: datetime
     consent_current: bool
     missing_consents: list[str]
+    vibe: VibeView = Field(default_factory=VibeView)
 
 
 class SessionMe(BaseModel):

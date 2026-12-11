@@ -12,7 +12,7 @@ from app.core.security import now_utc
 from app.models.chat import Match
 from app.models.enums import MatchStatus, SessionStatus
 from app.models.legal import LegalDocument
-from app.models.sessions import AnonymousSession, Consent
+from app.models.sessions import AnonymousSession, Consent, SessionInterest
 
 
 class SessionRepository:
@@ -26,6 +26,9 @@ class SessionRepository:
         display_name: str,
         expires_at: datetime,
         documents: list[LegalDocument],
+        interests: list[str],
+        intent: str | None,
+        mood: str | None,
     ) -> AnonymousSession:
         session = AnonymousSession(
             token_hash=token_hash,
@@ -34,6 +37,8 @@ class SessionRepository:
             age_confirmed_at=now_utc(),
             last_seen_at=now_utc(),
             expires_at=expires_at,
+            intent=intent,
+            mood=mood,
         )
         self._db.add(session)
         await self._db.flush()
@@ -45,6 +50,14 @@ class SessionRepository:
                     document_id=document.id,
                     document_slug=document.slug,
                     document_version=document.version,
+                )
+            )
+        for position, slug in enumerate(interests):
+            self._db.add(
+                SessionInterest(
+                    session_id=session.id,
+                    slug=slug,
+                    position=position,
                 )
             )
         await self._db.flush()
@@ -94,6 +107,15 @@ class SessionRepository:
         session.status = SessionStatus.BANNED
         session.ended_at = now_utc()
         session.end_reason = reason
+
+    async def interests_for(self, session_id: uuid.UUID) -> list[str]:
+        """Chosen order is the display order; never re-sort curated chips."""
+        result = await self._db.execute(
+            select(SessionInterest.slug)
+            .where(SessionInterest.session_id == session_id)
+            .order_by(SessionInterest.position, SessionInterest.created_at)
+        )
+        return list(result.scalars().all())
 
     async def consents_for(self, session_id: uuid.UUID) -> list[Consent]:
         result = await self._db.execute(

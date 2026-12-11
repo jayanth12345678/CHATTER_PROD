@@ -12,15 +12,21 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { useMemo, useState, type FormEvent } from "react";
-import { ApiError, messageFor } from "../../lib/api";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
+import { ApiError, api, messageFor } from "../../lib/api";
 import { formatDate } from "../../lib/format";
 import {
   displayNameSuggestions,
   randomDisplayName,
   validateDisplayName,
 } from "../../lib/chatCopy";
-import type { LegalDocument } from "../../lib/types";
+import type { LegalDocument, VibeCatalog } from "../../lib/types";
 import { useSession } from "../../state/SessionContext";
 import { useToast } from "../../state/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
@@ -28,7 +34,7 @@ import { Avatar } from "../Avatar";
 import { LegalDialog } from "../LegalDocumentView";
 import { DocIcon } from "../DocIcon";
 
-type Step = "name" | "consent";
+type Step = "name" | "vibe" | "consent";
 
 const DOC_ICONS: Record<string, string> = {
   terms: "shield",
@@ -53,6 +59,12 @@ export function Onboarding() {
   const [submitting, setSubmitting] = useState(false);
   const [openDoc, setOpenDoc] = useState<LegalDocument | null>(null);
 
+  const [catalog, setCatalog] = useState<VibeCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [interests, setInterests] = useState<string[]>([]);
+  const [intent, setIntent] = useState<string | null>(null);
+  const [mood, setMood] = useState<string | null>(null);
+
   const versionMap = useMemo(
     () =>
       new Map(
@@ -65,8 +77,23 @@ export function Onboarding() {
   );
 
   const cleanName = name.trim().replace(/\s+/g, " ");
+  const vibeComplete =
+    interests.length >= 3 && Boolean(intent) && Boolean(mood);
 
-  const goToConsent = (event: FormEvent) => {
+  const loadCatalog = useCallback(async () => {
+    setCatalogError(null);
+    try {
+      setCatalog(await api.vibes());
+    } catch (error) {
+      setCatalogError(messageFor(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const goToVibe = (event: FormEvent) => {
     event.preventDefault();
     const error = validateDisplayName(cleanName);
     if (error) {
@@ -74,6 +101,37 @@ export function Onboarding() {
       return;
     }
     setNameError(null);
+    setFormError(null);
+    setStep("vibe");
+  };
+
+  const toggleInterest = (slug: string) => {
+    setInterests((current) => {
+      if (current.includes(slug)) {
+        return current.filter((item) => item !== slug);
+      }
+      if (current.length >= 5) return current;
+      return [...current, slug];
+    });
+    setFormError(null);
+  };
+
+  const skipVibe = () => {
+    setInterests([]);
+    setIntent(null);
+    setMood(null);
+    setFormError(null);
+    setStep("consent");
+  };
+
+  const goToConsent = (event: FormEvent) => {
+    event.preventDefault();
+    if (!vibeComplete) {
+      setFormError(
+        "Pick 3–5 interests, what you're here for, and a mood — or skip for now.",
+      );
+      return;
+    }
     setFormError(null);
     setStep("consent");
   };
@@ -104,6 +162,10 @@ export function Onboarding() {
     setSubmitting(true);
     setFormError(null);
     try {
+      const vibe =
+        interests.length >= 3 && intent && mood
+          ? { interests, intent, mood }
+          : {};
       await createSession({
         display_name: cleanName,
         age_confirmed: true,
@@ -112,6 +174,7 @@ export function Onboarding() {
           slug: document.slug,
           version: document.version,
         })),
+        ...vibe,
       });
       push(`Welcome to Chatter, ${cleanName}.`, "success");
     } catch (error) {
@@ -194,18 +257,31 @@ export function Onboarding() {
         <section className="gate-card" aria-labelledby="gate-title">
           <div className="gate-progress" aria-label="Onboarding progress">
             <span className={step === "name" ? "is-current" : "is-done"}>
-              <i>{step === "consent" ? <Check size={11} /> : "1"}</i>
+              <i>{step === "name" ? "1" : <Check size={11} />}</i>
               Your name
             </span>
             <b aria-hidden />
+            <span
+              className={
+                step === "vibe"
+                  ? "is-current"
+                  : step === "consent"
+                    ? "is-done"
+                    : ""
+              }
+            >
+              <i>{step === "consent" ? <Check size={11} /> : "2"}</i>
+              Your vibe
+            </span>
+            <b aria-hidden />
             <span className={step === "consent" ? "is-current" : ""}>
-              <i>2</i>
+              <i>3</i>
               Agreements
             </span>
           </div>
 
           {step === "name" ? (
-            <form className="gate-step" onSubmit={goToConsent} noValidate>
+            <form className="gate-step" onSubmit={goToVibe} noValidate>
               <span className="eyebrow">Step one</span>
               <h2 id="gate-title">What should we call you?</h2>
               <p className="gate-lede">
@@ -287,7 +363,7 @@ export function Onboarding() {
 
               <div className="gate-actions">
                 <button type="submit" className="btn btn-primary btn-block">
-                  Next: the house rules
+                  Next: your vibe
                   <ArrowRight size={17} aria-hidden />
                 </button>
               </div>
@@ -297,9 +373,165 @@ export function Onboarding() {
                 cookie.
               </p>
             </form>
+          ) : step === "vibe" ? (
+            <form className="gate-step" onSubmit={goToConsent} noValidate>
+              <span className="eyebrow">Step two · optional</span>
+              <h2 id="gate-title">What's your vibe?</h2>
+              <p className="gate-lede">
+                Pick a few things you'd happily talk about. They appear in the
+                match intro as a first line — never as a profile.
+              </p>
+
+              {catalogError ? (
+                <div className="vibe-loading" role="alert">
+                  <p className="gate-error">{catalogError}</p>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void loadCatalog()}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : !catalog ? (
+                <p className="vibe-loading" role="status">
+                  Loading the vibe chips…
+                </p>
+              ) : (
+                <>
+                  <fieldset className="vibe-group">
+                    <legend>
+                      Interests
+                      <span className="mono">
+                        {interests.length}/5 · pick 3–5
+                      </span>
+                    </legend>
+                    <div className="vibe-chips">
+                      {catalog.interests.map((interest) => {
+                        const active = interests.includes(interest.slug);
+                        return (
+                          <button
+                            key={interest.slug}
+                            type="button"
+                            className={`vibe-chip${active ? " is-active" : ""}`}
+                            aria-pressed={active}
+                            disabled={!active && interests.length >= 5}
+                            onClick={() => toggleInterest(interest.slug)}
+                          >
+                            {active ? <Check size={12} aria-hidden /> : null}
+                            {interest.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+
+                  <fieldset className="vibe-group">
+                    <legend>Here for</legend>
+                    <div className="vibe-chips">
+                      {catalog.intents.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          className={`vibe-chip${
+                            intent === option.value ? " is-active" : ""
+                          }`}
+                          aria-pressed={intent === option.value}
+                          onClick={() => {
+                            setIntent(option.value);
+                            setFormError(null);
+                          }}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+
+                  <fieldset className="vibe-group">
+                    <legend>Mood</legend>
+                    <div className="vibe-chips">
+                      {catalog.moods.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          className={`vibe-chip${
+                            mood === option.value ? " is-active" : ""
+                          }`}
+                          aria-pressed={mood === option.value}
+                          onClick={() => {
+                            setMood(option.value);
+                            setFormError(null);
+                          }}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+
+                  {formError ? (
+                    <p className="gate-error" role="alert">
+                      {formError}
+                    </p>
+                  ) : null}
+
+                  <div className="gate-actions gate-actions-split">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => setStep("name")}
+                    >
+                      <ArrowLeft size={16} aria-hidden />
+                      Back
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={!vibeComplete}
+                    >
+                      Next: house rules
+                      <ArrowRight size={17} aria-hidden />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="vibe-skip"
+                    onClick={skipVibe}
+                  >
+                    Skip for now
+                  </button>
+                  <p className="gate-smallprint">
+                    <Sparkles size={12} aria-hidden />
+                    Only curated labels, no free text. You can skip everything
+                    except the age gate and the house rules.
+                  </p>
+                </>
+              )}
+
+              {catalogError ? (
+                <div className="gate-actions gate-actions-split">
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setStep("name")}
+                  >
+                    <ArrowLeft size={16} aria-hidden />
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={skipVibe}
+                  >
+                    Skip for now
+                  </button>
+                </div>
+              ) : null}
+            </form>
           ) : (
             <form className="gate-step" onSubmit={submit} noValidate>
-              <span className="eyebrow">Step two</span>
+              <span className="eyebrow">Step three</span>
               <h2 id="gate-title">The short version.</h2>
               <p className="gate-lede">
                 Chatter runs on three simple agreements. The full versions are
@@ -411,7 +643,7 @@ export function Onboarding() {
                   type="button"
                   className="btn btn-ghost"
                   onClick={() => {
-                    setStep("name");
+                    setStep("vibe");
                     setFormError(null);
                   }}
                   disabled={submitting}
