@@ -90,3 +90,26 @@ class VibeMood(StrEnum):
     PLAYFUL = "playful"
     LOWKEY = "lowkey"
     BOLD = "bold"
+
+
+class VibeVerdict(StrEnum):
+    """The one question after a chat. Only `would` can create a Spark."""
+
+    WOULD = "would"
+    UNSURE = "unsure"
+    NO = "no"
+
+
+class VibeStamp(StrEnum):
+    """Positive-only stamps. Curated means there is no free-text moderation surface."""
+
+    FUNNY = "funny"
+    GREAT_LISTENER = "great-listener"
+    WHOLESOME = "wholesome"
+    CHAOTIC_GOOD = "chaotic-good"
+    DEEP = "deep"
+    CALM = "calm"
+    BOLD = "bold"
+    GAME_MASTER = "game-master"
+    KIND = "kind"
+    INTERESTING = "interesting"

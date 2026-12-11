@@ -47,6 +47,7 @@ class MatchLifecycle:
                 self._redis,
                 room_channel(match.id),
                 *ended_event(
+                    match_id=match.id,
                     reason=reason,
                     ended_by_session_id=by_session_id,
                     ended_at=match.ended_at,  # type: ignore[arg-type]

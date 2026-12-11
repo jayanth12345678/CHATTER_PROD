@@ -14,6 +14,8 @@ from app.models.enums import (
     ReportCategory,
     VibeIntent,
     VibeMood,
+    VibeStamp,
+    VibeVerdict,
 )
 
 IcebreakerTone = Literal["cozy", "playful", "deep"]
@@ -196,6 +198,7 @@ class VibeCatalog(BaseModel):
     interests: list[VibeInterestOption]
     intents: list[VibeOption]
     moods: list[VibeOption]
+    stamps: list[VibeOption]
     genders: list[VibeOption]
     looking_for: list[VibeOption]
     # Server-owned eligibility rule so the client never invents its own.
@@ -219,6 +222,23 @@ class VibeView(BaseModel):
     mood: str | None = None
 
 
+class StampView(BaseModel):
+    """One aggregated positive stamp. Only the recipient ever sees their own."""
+
+    tag: VibeStamp
+    label: str
+    count: int
+
+
+class SparkView(BaseModel):
+    """A mutual yes, reduced to what the recipient needs to see."""
+
+    match_id: UUID
+    partner_name: str
+    created_at: datetime
+    expires_at: datetime
+
+
 class PartnerView(BaseModel):
     display_name: str
     online: bool
@@ -239,11 +259,14 @@ class SessionView(BaseModel):
     missing_consents: list[str]
     vibe: VibeView = Field(default_factory=VibeView)
     preferences: MatchPreferencesView = Field(default_factory=MatchPreferencesView)
+    stamps: list[StampView] = Field(default_factory=list)
+    stamp_count: int = 0
 
 
 class SessionMe(BaseModel):
     session: SessionView
     active_match: ActiveMatchView | None
+    spark: SparkView | None = None
 
 
 class PublicStats(BaseModel):
@@ -298,6 +321,37 @@ class ReportPayload(BaseModel):
     block: bool = False
 
 
+class VibeRatePayload(BaseModel):
+    """The only post-chat write a person can make about another person.
+
+    Verdict is required so "not sure" is explicit rather than an empty submit.
+    Tags are positive-only curated slugs; duplicates collapse instead of
+    consuming the two-tag budget twice.
+    """
+
+    match_id: UUID
+    verdict: VibeVerdict
+    tags: list[VibeStamp] = Field(default_factory=list, max_length=2)
+
+    @field_validator("tags")
+    @classmethod
+    def _dedupe_tags(cls, value: list[VibeStamp]) -> list[VibeStamp]:
+        unique: list[VibeStamp] = []
+        for item in value:
+            if item not in unique:
+                unique.append(item)
+        return unique
+
+
+class RatedView(BaseModel):
+    """The writer's own confirmation. The partner never receives this shape."""
+
+    match_id: UUID
+    verdict: VibeVerdict
+    tags: list[str]
+    already_rated: bool
+
+
 PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "hello": HelloPayload,
     "ping": EmptyPayload,
@@ -308,6 +362,7 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "chat.end": EndPayload,
     "chat.report": ReportPayload,
     "chat.block": EmptyPayload,
+    "vibe.rate": VibeRatePayload,
 }
 
 ACKED_EVENTS = frozenset(
@@ -318,5 +373,6 @@ ACKED_EVENTS = frozenset(
         "chat.end",
         "chat.report",
         "chat.block",
+        "vibe.rate",
     }
 )

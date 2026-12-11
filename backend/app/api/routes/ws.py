@@ -12,11 +12,13 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.core.security import now_utc
 from app.db.redis import get_redis
 from app.db.session import get_session_factory
+from app.models.chat import Match
 from app.models.sessions import AnonymousSession
 from app.realtime.channels import publish, room_channel, user_channel
 from app.realtime.connection import SessionConnection
@@ -26,12 +28,15 @@ from app.schemas import (
     PAYLOAD_MODELS,
     HelloPayload,
     MessagePayload,
+    RatedView,
+    VibeRatePayload,
 )
 from app.services.chat_service import ChatService
 from app.services.disconnect_grace import schedule_disconnect_check
 from app.services.legal_service import LegalService
 from app.services.matchmaking_service import MatchmakingService
 from app.services.presence_service import PresenceService
+from app.services.rating_service import RatingService
 from app.services.session_service import SessionService
 from app.settings import get_settings
 
@@ -77,6 +82,17 @@ async def _record_invalid(
     return True
 
 
+async def _rating_fields(
+    db: AsyncSession, match: Match, session_id: uuid.UUID
+) -> dict[str, Any]:
+    """Eligibility is decided per recipient, not shared through the room event."""
+    eligibility = await RatingService().eligibility(db, match, session_id)
+    fields: dict[str, Any] = {"rating_eligible": eligibility.eligible}
+    if not eligibility.eligible and eligibility.reason:
+        fields["rating_reason"] = eligibility.reason
+    return fields
+
+
 async def _send_hello(connection: SessionConnection, session: AnonymousSession) -> None:
     services = MatchmakingService()
     async with get_session_factory()() as db:
@@ -120,6 +136,7 @@ async def _dispatch(
     presence = PresenceService(redis)
     matchmaking = MatchmakingService()
     chat = ChatService(redis)
+    ratings = RatingService(redis)
 
     try:
         if event_type == "ping":
@@ -210,13 +227,16 @@ async def _dispatch(
         if event_type == "chat.end":
             async with get_session_factory()() as db:
                 match = await chat.end(db, session)
+                rating_fields = await _rating_fields(db, match, session.id)
             await connection.send_ack(client_seq, event_type)
             await connection.send_event(
                 "chat.ended",
                 {
+                    "match_id": match.id,
                     "reason": "left",
                     "by": "you",
                     "ended_at": match.ended_at or now_utc(),
+                    **rating_fields,
                 },
             )
             connection.finish_match_local()
@@ -231,13 +251,16 @@ async def _dispatch(
                     note=payload.note,
                     block=bool(payload.block),
                 )
+                rating_fields = await _rating_fields(db, match, session.id)
             await connection.send_ack(client_seq, event_type)
             await connection.send_event(
                 "chat.ended",
                 {
+                    "match_id": match.id,
                     "reason": "reported",
                     "by": "you",
                     "ended_at": match.ended_at or now_utc(),
+                    **rating_fields,
                 },
             )
             connection.finish_match_local()
@@ -246,16 +269,39 @@ async def _dispatch(
         if event_type == "chat.block":
             async with get_session_factory()() as db:
                 match = await chat.block(db, session)
+                rating_fields = await _rating_fields(db, match, session.id)
             await connection.send_ack(client_seq, event_type)
             await connection.send_event(
                 "chat.ended",
                 {
+                    "match_id": match.id,
                     "reason": "blocked",
                     "by": "you",
                     "ended_at": match.ended_at or now_utc(),
+                    **rating_fields,
                 },
             )
             connection.finish_match_local()
+            return True
+
+        if event_type == "vibe.rate":
+            assert isinstance(payload, VibeRatePayload)
+            async with get_session_factory()() as db:
+                note = await ratings.rate(db, session, payload)
+            await connection.send_ack(client_seq, event_type)
+            rated = RatedView(
+                match_id=note.match_id,
+                verdict=note.verdict,
+                tags=note.tags,
+                already_rated=note.already_rated,
+            ).model_dump(mode="json")
+            if note.spark is not None:
+                rated["spark"] = {
+                    "match_id": note.match_id,
+                    "partner_name": note.partner_name,
+                    "expires_at": note.spark.expires_at,
+                }
+            await connection.send_event("vibe.rated", rated)
             return True
 
         await connection.send_error(

@@ -63,6 +63,7 @@ def message_event(message: Any) -> tuple[str, dict[str, Any]]:
 
 def ended_event(
     *,
+    match_id: uuid.UUID,
     reason: str,
     ended_by_session_id: uuid.UUID | None,
     ended_at: datetime,
@@ -70,6 +71,7 @@ def ended_event(
     return (
         "chat.ended",
         {
+            "match_id": str(match_id),
             "reason": reason,
             "ended_by_session_id": str(ended_by_session_id)
             if ended_by_session_id

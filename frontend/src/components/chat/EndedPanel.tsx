@@ -1,5 +1,6 @@
 import {
   Ban,
+  Check,
   CloudOff,
   DoorOpen,
   HandHeart,
@@ -9,9 +10,16 @@ import {
   TimerOff,
   Users,
 } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { endedCopy } from "../../lib/chatCopy";
-import type { EndedState } from "../../lib/types";
+import { STAMP_OPTIONS, VERDICT_OPTIONS, stampLabel } from "../../lib/stamps";
+import type {
+  EndedState,
+  RatingUiState,
+  SparkNotice,
+  VibeVerdict,
+} from "../../lib/types";
 import { Avatar } from "../Avatar";
 
 const END_ICONS = {
@@ -25,16 +33,41 @@ const END_ICONS = {
 
 export function EndedPanel({
   ended,
+  rating,
+  spark,
+  onRate,
   onFindAgain,
   onHome,
 }: {
   ended: EndedState;
+  rating: RatingUiState;
+  spark: SparkNotice | null;
+  onRate: (verdict: VibeVerdict, tags: string[]) => boolean;
   onFindAgain: () => void;
   onHome: () => void;
 }) {
   const copy = endedCopy(ended);
   const Icon = END_ICONS[ended.reason] ?? DoorOpen;
   const reported = ended.reason === "reported";
+  const [verdict, setVerdict] = useState<VibeVerdict | null>(null);
+  const [tags, setTags] = useState<string[]>([]);
+  const [dismissed, setDismissed] = useState(false);
+
+  const showRatingForm =
+    ended.ratingEligible === true &&
+    !dismissed &&
+    rating.status !== "sent" &&
+    !spark;
+
+  const toggleTag = (tag: string) => {
+    setTags((current) => {
+      if (current.includes(tag)) {
+        return current.filter((item) => item !== tag);
+      }
+      if (current.length >= 2) return current;
+      return [...current, tag];
+    });
+  };
 
   return (
     <section className={`ended-panel ended-${copy.tone}`} aria-labelledby="ended-title">
@@ -58,6 +91,129 @@ export function EndedPanel({
         <div className="ended-receipt">
           <ShieldCheck size={15} aria-hidden />
           Report received privately. A human can review it.
+        </div>
+      ) : null}
+
+      {spark ? (
+        <div className="spark-reveal" role="status" aria-live="polite">
+          <span className="spark-mark" aria-hidden>
+            <Sparkles size={21} />
+          </span>
+          <div>
+            <span className="eyebrow">A Spark</span>
+            <h2>You both said yes.</h2>
+            <p>
+              {spark.partnerName ? (
+                <>
+                  You and <strong>{spark.partnerName}</strong> would talk again.
+                </>
+              ) : (
+                "You both would talk again."
+              )}{" "}
+              It stays private, and it fades after seven days.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {showRatingForm ? (
+        <form
+          className="rating-card"
+          aria-labelledby="rating-title"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (verdict) onRate(verdict, tags);
+          }}
+        >
+          <span className="eyebrow">Optional · private</span>
+          <h2 id="rating-title">Would you talk again?</h2>
+          <p>
+            Your answer and stamps stay private. They only learn about a Spark if
+            you both said yes.
+          </p>
+
+          <div className="rating-verdicts" role="group" aria-label="Would you talk again?">
+            {VERDICT_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={`rating-verdict${
+                  verdict === option.value ? " is-selected" : ""
+                }`}
+                aria-pressed={verdict === option.value}
+                onClick={() => setVerdict(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="rating-tags">
+            <span className="mono">Positive stamps · up to 2</span>
+            <div className="rating-tag-list">
+              {STAMP_OPTIONS.map((option) => {
+                const selected = tags.includes(option.value);
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={`rating-tag${selected ? " is-selected" : ""}`}
+                    aria-pressed={selected}
+                    disabled={!selected && tags.length >= 2}
+                    onClick={() => toggleTag(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {rating.status === "error" && rating.message ? (
+            <p className="rating-error" role="alert">
+              {rating.message}
+            </p>
+          ) : null}
+
+          <div className="rating-actions">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={!verdict || rating.status === "sending"}
+            >
+              {rating.status === "sending" ? "Sending…" : "Send privately"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setDismissed(true)}
+            >
+              Not now
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {rating.status === "sent" && !spark ? (
+        <div className="rating-sent" role="status">
+          <Check size={15} aria-hidden />
+          <div>
+            <strong>Note sent privately.</strong>
+            <span>
+              {rating.alreadyRated
+                ? "That note was already on file."
+                : "They will only know if they said yes too."}
+            </span>
+            {rating.tags.length > 0 ? (
+              <span className="rating-sent-tags">
+                {rating.tags.map((tag) => (
+                  <span key={tag} className="rating-sent-tag">
+                    {stampLabel(tag)}
+                  </span>
+                ))}
+              </span>
+            ) : null}
+          </div>
         </div>
       ) : null}
 

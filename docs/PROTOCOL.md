@@ -63,6 +63,7 @@ Rules:
 | `chat.end` | `{"reason":"leave"\|"skip"}` | yes | Ends the match for both people; the socket stays open. |
 | `chat.report` | `{"category":"...", "note":"...", "block":true\|false}` | yes | Ends the match, saves a moderation report, optionally blocks. |
 | `chat.block` | `{}` | yes | Ends the match and blocks the partner from future pairing. |
+| `vibe.rate` | `{"match_id":"uuid", "verdict":"would"\|"unsure"\|"no", "tags":["funny","kind"]}` | yes | Post-chat note. `tags` is optional, 0–2 curated slugs. Idempotent per match. |
 
 ### Report categories
 
@@ -82,7 +83,9 @@ Rules:
 | `queue.matched` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...]}` | Both people receive this. `messages` is usually empty. |
 | `chat.message` | `{message_id, client_msg_id, sender, body, ts, seq}` | `sender` is `"you"` or `"stranger"`, resolved per connection. Echoed to both. `client_msg_id` lets the sender reconcile optimistic UI. |
 | `chat.typing` | `{is_typing}` | Sent to both; clients ignore their own. |
-| `chat.ended` | `{reason, by, ended_at}` | `reason`: `left`, `partner_lost`, `reported`, `blocked`, `timeout`, `shutdown`. `by`: `you`, `stranger`, or `system`. |
+| `chat.ended` | `{match_id, reason, by, ended_at, rating_eligible, rating_reason?}` | `reason`: `left`, `partner_lost`, `reported`, `blocked`, `timeout`, `shutdown`. `by`: `you`, `stranger`, or `system`. |
+| `vibe.rated` | `{match_id, verdict, tags, already_rated, spark?}` | Confirms the sender's own note. `spark` is present only when this note completed a mutual yes. |
+| `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
 | `error` | `{code, message, retryable, for_seq?, retry_after_ms?}` | Never closes unless documented. |
 | `session.replaced` | `{replaced_by, connection_id}` | Internal pub/sub event. The stale socket closes `4005`. New sockets ignore it. |
@@ -122,6 +125,57 @@ queue picked a wildcard pair the sentence is
 `"A wildcard match — different vibes, same curiosity."`. Clients may omit it if
 `null`.
 
+### Post-chat notes and Spark
+
+After a match ends, each person may send **one private note** about the vibe:
+
+- `verdict`: `would` ("would talk again"), `unsure`, or `no`.
+- `tags`: zero to two slugs from the curated stamp list below. Tags are positive only;
+  there is no free text, no star rating, and no negative tag.
+
+Curated stamp slugs and labels:
+
+| Slug | Label |
+|---|---|
+| `funny` | Funny |
+| `great-listener` | Great listener |
+| `wholesome` | Wholesome |
+| `chaotic-good` | Chaotic good |
+| `deep` | Deep |
+| `calm` | Calm |
+| `bold` | Bold |
+| `game-master` | Game master |
+| `kind` | Kind |
+| `interesting` | Interesting |
+
+Rules enforced by the server, not the client:
+
+1. The match must be `ended` and the sender must be a participant.
+2. The chat lasted at least 3 minutes and **each** person sent at least 5 messages.
+3. No report or block exists on that match.
+4. The sender's session is at least 1 hour old, or has completed 3 chats.
+5. At most 20 notes per session per UTC day.
+6. One note per `(match_id, session)`; a retry returns the stored note with
+   `already_rated: true` and never creates a second row.
+
+`chat.ended` carries the server's eligibility decision so the client can show or
+hide the note card without guessing: `rating_eligible` is a boolean, and
+`rating_reason` is present only when false. Reasons are stable short codes:
+`too_short`, `too_few_messages`, `reported`, `blocked`, `still_active`,
+`new_session`, `already_rated`, `not_participant`, `no_match`.
+
+The other person is **never** told the verdict or tags. If both verdicts are
+`would`, the server creates a Spark row (7-day expiry) and sends `spark.created`
+to both user channels. If one says `would` and the other says `unsure` or `no`,
+no event, notification, or reveal happens — ever. A Spark carries no tags and no
+verdict of the counterpart.
+
+The sender's own note is echoed as `vibe.rated`. It is the only place the sender
+sees their own tags after submitting. Received stamps are aggregated on the
+anonymous session and returned by `GET /v1/sessions/me` as `session.stamps`
+(max 3, ordered by a 90-day half-life) and `session.stamp_count`; the latest
+unexpired Spark is returned as `me.spark`. Both are private to the session.
+
 ### `chat.message` ordering
 
 `seq` in the payload is the per-match message sequence assigned by PostgreSQL.
@@ -142,6 +196,7 @@ render immediately and are replaced when the server echo arrives.
 | `NOT_IN_MATCH` | no | Chat action without an active match. |
 | `MATCH_ENDED` | no | The match was already ended. |
 | `NO_MATCH` | no | Reconnect race: the match is gone. |
+| `RATING_NOT_ELIGIBLE` | no | The match or session does not meet the post-chat note rules. `details.reason` carries the stable code. |
 | `FORBIDDEN` | no | Not a participant in that match. |
 | `INTERNAL` | yes | Unexpected server error. |
 | `SERVICE_UNAVAILABLE` | yes | Redis or the database is unavailable. |

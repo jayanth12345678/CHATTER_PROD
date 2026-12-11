@@ -70,6 +70,12 @@ export function ChatPage() {
     onConsentRequired: handleConsentRequired,
   });
 
+  useEffect(() => {
+    if (socket.spark || socket.rating.status === "sent") {
+      void refreshSession();
+    }
+  }, [socket.spark?.matchId, socket.rating.status, refreshSession]);
+
   if (loading) {
     return <PageLoader label="Opening your anonymous session" />;
   }
@@ -240,6 +246,15 @@ function ChatRoom({
   };
 
   const partnerName = socket.match?.partner.display_name ?? "";
+  const sparkNotice =
+    socket.spark ??
+    (me.spark
+      ? {
+          matchId: me.spark.match_id,
+          partnerName: me.spark.partner_name,
+          expiresAt: me.spark.expires_at,
+        }
+      : null);
 
   return (
     <main id="main" className="chat-page">
@@ -301,7 +316,11 @@ function ChatRoom({
                 <div className="stage-scroll">
                   {socket.ended ? (
                     <EndedPanel
+                      key={socket.ended.matchId ?? socket.ended.at}
                       ended={socket.ended}
+                      rating={socket.rating}
+                      spark={socket.spark}
+                      onRate={socket.rateChat}
                       onFindAgain={startMatching}
                       onHome={() => navigate("/")}
                     />
@@ -316,6 +335,8 @@ function ChatRoom({
                       displayName={me.session.display_name}
                       onStart={startMatching}
                       starting={false}
+                      stamps={me.session.stamps}
+                      spark={sparkNotice}
                     />
                   )}
                 </div>

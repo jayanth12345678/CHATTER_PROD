@@ -16,6 +16,7 @@ from app.models.chat import Message
 from app.realtime.channels import publish, room_channel
 from app.realtime.envelope import encode
 from app.services.matchmaking_service import MatchSnapshot, MatchmakingService
+from app.services.rating_service import RatingService
 from app.settings import get_settings
 
 if TYPE_CHECKING:
@@ -195,16 +196,21 @@ class SessionConnection:
                 self.hub.leave_room(self)
                 self.room_id = None
                 return
-            await self.send_event(
-                "chat.ended",
-                {
-                    "reason": payload.get("reason"),
-                    "by": "system" if not ended_by else "stranger",
-                    "ended_at": payload.get("ended_at"),
-                },
-            )
+            frame: dict[str, Any] = {
+                "match_id": payload.get("match_id"),
+                "reason": payload.get("reason"),
+                "by": "system" if not ended_by else "stranger",
+                "ended_at": payload.get("ended_at"),
+            }
+            frame.update(await self._rating_fields(payload.get("match_id")))
+            await self.send_event("chat.ended", frame)
             self.hub.leave_room(self)
             self.room_id = None
+            return
+
+        if event == "spark.created":
+            # A mutual yes is the only reveal. A one-sided yes never publishes.
+            await self.send_event("spark.created", payload)
             return
 
         if event == "presence.update":
@@ -218,6 +224,21 @@ class SessionConnection:
             return
 
         logger.debug("unhandled server event", extra={"event": event})
+
+    async def _rating_fields(self, raw_match_id: Any) -> dict[str, Any]:
+        """The partner's own eligibility, computed from stored rows only."""
+        try:
+            match_id = uuid.UUID(str(raw_match_id))
+        except (TypeError, ValueError):
+            return {"rating_eligible": False}
+        async with get_session_factory()() as db:
+            eligibility = await RatingService(self.redis).eligibility_for_match(
+                db, match_id, self.session_id
+            )
+        fields: dict[str, Any] = {"rating_eligible": eligibility.eligible}
+        if not eligibility.eligible and eligibility.reason:
+            fields["rating_reason"] = eligibility.reason
+        return fields
 
     async def activate(self, snapshot: MatchSnapshot, *, resumed: bool) -> None:
         self.room_id = snapshot.match.id

@@ -51,6 +51,17 @@ class Settings(BaseSettings):
     safe_lane_block_window_days: int = 90
     safe_lane_block_threshold: int = 3
 
+    # Post-chat notes. Thresholds are server-owned so a client cannot unlock a
+    # rating for a one-line chat by hiding the card or editing local state.
+    vibe_rating_min_seconds: int = 180
+    vibe_rating_min_messages: int = 5
+    vibe_rating_min_session_age_seconds: int = 3600
+    vibe_rating_min_completed_matches: int = 3
+    vibe_rating_daily_limit: int = 20
+    vibe_stamp_half_life_days: int = 90
+    vibe_stamp_window_days: int = 180
+    spark_ttl_days: int = 7
+
     legal_required_slugs: str = "terms,privacy,guidelines"
     legal_seed_version: str = "1.0.0"
 

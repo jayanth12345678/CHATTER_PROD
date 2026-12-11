@@ -35,6 +35,19 @@ def test_catalog_is_public_curated_and_uncached(client):
         "lowkey",
         "bold",
     ]
+    assert [stamp["value"] for stamp in body["stamps"]] == [
+        "funny",
+        "great-listener",
+        "wholesome",
+        "chaotic-good",
+        "deep",
+        "calm",
+        "bold",
+        "game-master",
+        "kind",
+        "interesting",
+    ]
+    assert body["stamps"][1]["label"] == "Great listener"
 
 
 def test_vibe_is_stored_and_returned_with_labels(api):

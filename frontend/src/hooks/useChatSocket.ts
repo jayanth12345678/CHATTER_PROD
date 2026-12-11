@@ -14,7 +14,12 @@ import type {
   PartnerView,
   QueueJoinedPayload,
   QueueState,
+  RatedPayload,
+  RatingUiState,
   ReportCategory,
+  SparkCreatedPayload,
+  SparkNotice,
+  VibeVerdict,
 } from "../lib/types";
 
 const PING_INTERVAL_MS = 20_000;
@@ -88,6 +93,8 @@ export function useChatSocket({
   const [match, setMatch] = useState<ChatMatch | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [ended, setEnded] = useState<EndedState | null>(null);
+  const [rating, setRating] = useState<RatingUiState>({ status: "idle", tags: [] });
+  const [spark, setSpark] = useState<SparkNotice | null>(null);
   const [presence, setPresence] = useState<PartnerPresence | null>(null);
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [error, setError] = useState<ChatError | null>(null);
@@ -183,6 +190,8 @@ export function useChatSocket({
     setQueue(null);
     setSearchStartedAt(null);
     setEnded(null);
+    setRating({ status: "idle", tags: [] });
+    setSpark(null);
     setError(null);
     setPresence({ online: payload.partner.online });
     setPartnerTyping(false);
@@ -333,20 +342,64 @@ export function useChatSocket({
         setMatch(null);
         setQueue(null);
         setSearchStartedAt(null);
+        setRating({ status: "idle", tags: [] });
         setPresence(null);
         setPartnerTyping(false);
         clearTypingTimers();
         setEnded({
+          matchId: payload.match_id,
           reason: payload.reason ?? "left",
           by: payload.by ?? "system",
           at: payload.ended_at ?? new Date().toISOString(),
           partnerName,
+          ratingEligible: payload.rating_eligible === true,
+          ratingReason: payload.rating_reason,
+        });
+        return;
+      }
+
+      if (frame.type === "vibe.rated") {
+        const payload = frame.payload as unknown as RatedPayload;
+        setRating({
+          status: "sent",
+          verdict: payload.verdict,
+          tags: Array.isArray(payload.tags) ? payload.tags : [],
+          alreadyRated: Boolean(payload.already_rated),
+        });
+        if (payload.spark?.expires_at) {
+          setSpark({
+            matchId: payload.spark.match_id,
+            partnerName: payload.spark.partner_name ?? undefined,
+            expiresAt: payload.spark.expires_at,
+          });
+        }
+        return;
+      }
+
+      if (frame.type === "spark.created") {
+        const payload = frame.payload as unknown as SparkCreatedPayload;
+        setSpark({
+          matchId: payload.match_id,
+          partnerName: payload.partner?.display_name,
+          expiresAt: payload.expires_at,
         });
         return;
       }
 
       if (frame.type === "error") {
         const payload = frame.payload as unknown as ErrorPayload;
+        const ratingError =
+          payload.code === "RATING_NOT_ELIGIBLE" ||
+          (payload.code === "RATE_LIMITED" &&
+            payload.details?.reason === "daily_limit");
+        if (ratingError) {
+          setRating((current) => ({
+            ...current,
+            status: "error",
+            message: payload.message ?? "This note could not be sent.",
+          }));
+          return;
+        }
         setError({
           code: payload.code ?? "INTERNAL",
           message: payload.message ?? "Something went wrong.",
@@ -487,6 +540,8 @@ export function useChatSocket({
       setQueue(null);
       setMessages([]);
       setEnded(null);
+      setRating({ status: "idle", tags: [] });
+      setSpark(null);
       setPresence(null);
       setPartnerTyping(false);
       setError(null);
@@ -560,6 +615,7 @@ export function useChatSocket({
     pendingJoin.current = true;
     setError(null);
     setEnded(null);
+    setRating({ status: "idle", tags: [] });
     setMessages([]);
     setMatch(null);
     matchRef.current = null;
@@ -655,6 +711,28 @@ export function useChatSocket({
     return sendFrame("chat.block", {});
   }, [sendFrame]);
 
+  const rateChat = useCallback(
+    (verdict: VibeVerdict, tags: string[]) => {
+      if (!ended?.matchId) return false;
+      setRating({ status: "sending", verdict, tags });
+      const sent = sendFrame("vibe.rate", {
+        match_id: ended.matchId,
+        verdict,
+        tags,
+      });
+      if (!sent) {
+        setRating({
+          status: "error",
+          verdict,
+          tags,
+          message: "Reconnect before sending a private note.",
+        });
+      }
+      return sent;
+    },
+    [ended?.matchId, sendFrame],
+  );
+
   const reconnectNow = useCallback(() => {
     attempts.current = 0;
     closedByUs.current = false;
@@ -674,6 +752,8 @@ export function useChatSocket({
     match,
     messages,
     ended,
+    rating,
+    spark,
     presence,
     partnerTyping,
     error,
@@ -686,6 +766,7 @@ export function useChatSocket({
     endChat,
     report,
     blockPartner,
+    rateChat,
     reconnectNow,
     clearError,
   };

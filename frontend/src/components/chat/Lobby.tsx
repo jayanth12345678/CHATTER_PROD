@@ -7,6 +7,7 @@ import {
   Ticket,
   Users,
 } from "lucide-react";
+import type { SparkNotice, StampView } from "../../lib/types";
 import { StatsRow } from "../StatsRow";
 import { useStats } from "../../hooks/useStats";
 import { Radar } from "./Radar";
@@ -15,10 +16,14 @@ export function Lobby({
   displayName,
   onStart,
   starting,
+  stamps,
+  spark,
 }: {
   displayName: string;
   onStart: () => void;
   starting: boolean;
+  stamps?: StampView[];
+  spark?: SparkNotice | null;
 }) {
   const { stats } = useStats();
 
@@ -61,6 +66,31 @@ export function Lobby({
             <DoorOpen size={14} aria-hidden /> Leave anytime
           </li>
         </ul>
+
+        {stamps && stamps.length > 0 ? (
+          <div className="vibe-shelf" aria-label="Your private stamps">
+            <span className="mono">Your private stamps</span>
+            <div className="vibe-stamp-list">
+              {stamps.map((stamp) => (
+                <span key={stamp.tag} className="vibe-stamp">
+                  {stamp.label}
+                  <b>{stamp.count}</b>
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {spark ? (
+          <div className="vibe-shelf vibe-shelf-spark" role="status">
+            <Sparkles size={13} aria-hidden />
+            <span>
+              A Spark with{" "}
+              <strong>{spark.partnerName ?? "your last match"}</strong>
+            </span>
+            <span className="mono">7 days</span>
+          </div>
+        ) : null}
       </div>
 
       <div className="lobby-visual">

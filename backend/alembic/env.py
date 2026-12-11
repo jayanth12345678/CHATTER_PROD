@@ -19,6 +19,9 @@ from app.models import (  # noqa: F401  (import registers every table)
     Match,
     Message,
     Report,
+    Spark,
+    VibeRating,
+    VibeRatingTag,
 )
 from app.settings import get_settings
 

@@ -22,7 +22,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Quiet chat screen | ✅ | one header, one menu, one composer; safety drawer closed by default |
 | Interests / vibe / intent | ✅ v1 | 16 curated interests, 5 intents, 5 moods; onboarding step; in match intro |
 | Match preferences + Safe Lane | ✅ v1 | mutual gender filter, opt-in fallback, report/block-aware Safe Lane priority |
-| Positive stamps + Spark | ⬜ | design in blueprint 04 |
+| Positive stamps + Spark | ✅ v1 | private would-again note, 2 curated stamps, mutual-only Spark with 7-day expiry |
 | Saved connections + streaks | ⬜ | design in blueprint 04 |
 | Games | ⬜ | Connect 4 first |
 | Echoes wall | ⬜ | text + human review first |
@@ -31,6 +31,40 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Positive stamps + Spark v1
+
+**Problem:** after a chat closes there was no safe way to say “that was good”.
+Anything public becomes a score or a rejection, and anything one-sided becomes pressure.
+
+**What shipped:**
+
+- One private post-chat note per person: verdict `would` / `unsure` / `no` and zero
+  to two stamps from ten curated positive slugs. No free text, stars, percentages,
+  or public negatives.
+- Eligibility is server-owned: ended match, at least 3 minutes, each person sent at
+  least 5 messages, no report or block, session at least 1 hour old or 3 completed
+  chats, and at most 20 notes per UTC day. A retry returns the stored note instead of
+  writing another.
+- WebSocket contract: `vibe.rate`; `vibe.rated` confirms only the writer's own note;
+  `spark.created` is sent to both people only when both said `would`. A one-sided yes
+  produces no event, notification, or reveal. Spark rows expire after 7 days.
+  `chat.ended` now carries `match_id`, `rating_eligible`, and `rating_reason`.
+- `/v1/sessions/me` returns the session's own received stamps (max 3, ranked by a
+  90-day half-life over 180 days), `stamp_count`, and the latest active `spark`.
+  Stamps are aggregates; a partner's individual verdict and tag choices are never sent.
+- Frontend: optional dismissible card in the ended panel, private “note sent” receipt,
+  quiet Spark reveal, and a small private stamps/Spark shelf on the lobby. The active
+  chat remains one header, one options menu, one composer.
+- Migration `20261211_d4f6a8b0c2e5_vibe_ratings_spark.py`; env knobs in
+  `.env.example` (`VIBE_RATING_*`, `VIBE_STAMP_*`, `SPARK_TTL_DAYS`).
+- Tests: 10 pure eligibility/stamp tests + 3 realtime tests covering mutual Spark,
+  one-sided silence, idempotent retry, report ineligibility, and `/me` reads.
+
+**Verified (2026-12-11):** `ruff check app tests` clean; **57 backend tests passed**
+against real Postgres + Redis; `npm run build` passes.
 
 ---
 
@@ -156,11 +190,10 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 ## Next (in order)
 
-1. Positive stamps + Spark: “would talk again?” + 2 positive tags, mutual-only reveal.
-2. Connections + shared streak.
-3. Games (Connect 4, This or That, Would You Rather).
-4. Echoes wall (text, human review).
-5. Theme Studio + PWA/push.
+1. Connections + shared streak.
+2. Games (Connect 4, This or That, Would You Rather).
+3. Echoes wall (text, human review).
+4. Theme Studio + PWA/push.
 
 ---
 

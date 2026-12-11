@@ -38,6 +38,7 @@ from app.services.match_lifecycle import MatchLifecycle
 from app.services.preference_service import PreferenceService
 from app.services.presence_service import PresenceService
 from app.services.rate_limit import RateLimiter
+from app.services.rating_service import RatingService
 from app.services.vibe_service import VibeService
 from app.settings import Settings, get_settings
 
@@ -122,6 +123,8 @@ class SessionService:
     async def me(self, db: AsyncSession, session: AnonymousSession) -> SessionMe:
         consent_current, missing = await self.consent_status(db, session)
         active = await self.active_match_view(db, session.id)
+        ratings = RatingService()
+        stamps, stamp_count = await ratings.stamps(db, session.id)
         return SessionMe(
             session=SessionView(
                 display_name=session.display_name,
@@ -131,8 +134,11 @@ class SessionService:
                 missing_consents=missing,
                 vibe=await self._vibe_view(db, session),
                 preferences=PreferenceService().view(session),
+                stamps=stamps,
+                stamp_count=stamp_count,
             ),
             active_match=active,
+            spark=await ratings.spark(db, session.id),
         )
 
     async def _vibe_view(self, db: AsyncSession, session: AnonymousSession) -> VibeView:

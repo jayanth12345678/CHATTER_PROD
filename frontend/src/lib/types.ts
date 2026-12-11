@@ -55,9 +55,29 @@ export interface VibeCatalog {
   interests: VibeInterestOption[];
   intents: VibeOption[];
   moods: VibeOption[];
+  stamps: VibeOption[];
   genders: VibeOption[];
   looking_for: VibeOption[];
   safe_lane_genders: string[];
+}
+
+export interface StampView {
+  tag: string;
+  label: string;
+  count: number;
+}
+
+export interface SparkView {
+  match_id: string;
+  partner_name: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface SparkNotice {
+  matchId: string;
+  partnerName?: string;
+  expiresAt: string;
 }
 
 export interface MatchPreferences {
@@ -87,11 +107,14 @@ export interface SessionView {
   missing_consents: string[];
   vibe?: VibeView;
   preferences?: MatchPreferences;
+  stamps?: StampView[];
+  stamp_count?: number;
 }
 
 export interface SessionMe {
   session: SessionView;
   active_match: ActiveMatch | null;
+  spark?: SparkView | null;
 }
 
 export interface PublicStats {
@@ -180,9 +203,40 @@ export type EndReason =
   | "shutdown";
 
 export interface EndedPayload {
+  match_id?: string;
   reason: EndReason;
   by: "you" | "stranger" | "system";
   ended_at: string;
+  rating_eligible?: boolean;
+  rating_reason?: string;
+}
+
+export type VibeVerdict = "would" | "unsure" | "no";
+
+export interface RatedPayload {
+  match_id: string;
+  verdict: VibeVerdict;
+  tags: string[];
+  already_rated: boolean;
+  spark?: {
+    match_id: string;
+    partner_name?: string | null;
+    expires_at: string;
+  } | null;
+}
+
+export interface SparkCreatedPayload {
+  match_id: string;
+  partner: { display_name: string };
+  expires_at: string;
+}
+
+export interface RatingUiState {
+  status: "idle" | "sending" | "sent" | "error";
+  verdict?: VibeVerdict;
+  tags: string[];
+  alreadyRated?: boolean;
+  message?: string;
 }
 
 export type ConnectionState =
@@ -220,10 +274,13 @@ export interface QueueState {
 }
 
 export interface EndedState {
+  matchId?: string;
   reason: EndReason;
   by: "you" | "stranger" | "system";
   at: string;
   partnerName?: string;
+  ratingEligible?: boolean;
+  ratingReason?: string;
 }
 
 export interface ChatError {

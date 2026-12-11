@@ -8,9 +8,12 @@ from app.models.enums import (
     ReportCategory,
     ReportStatus,
     SessionStatus,
+    VibeStamp,
+    VibeVerdict,
 )
 from app.models.legal import LegalDocument
 from app.models.sessions import AnonymousSession, Consent
+from app.models.vibes import Spark, VibeRating, VibeRatingTag
 
 __all__ = [
     "AnonymousSession",
@@ -26,4 +29,9 @@ __all__ = [
     "ReportCategory",
     "ReportStatus",
     "SessionStatus",
+    "Spark",
+    "VibeRating",
+    "VibeRatingTag",
+    "VibeStamp",
+    "VibeVerdict",
 ]

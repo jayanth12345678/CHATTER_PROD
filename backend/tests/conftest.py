@@ -47,6 +47,11 @@ def _server_env() -> dict[str, str]:
             "SESSION_COOKIE_SECURE": "false",
             "FRONTEND_DIST_DIR": str(BACKEND_DIR / "does-not-exist"),
             "LOG_LEVEL": "WARNING",
+            # The real thresholds are covered by unit tests. Integration tests
+            # need to end a chat and rate it without waiting three minutes.
+            "VIBE_RATING_MIN_SECONDS": "0",
+            "VIBE_RATING_MIN_MESSAGES": "1",
+            "VIBE_RATING_MIN_SESSION_AGE_SECONDS": "0",
         }
     )
     return env

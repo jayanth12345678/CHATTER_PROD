@@ -21,6 +21,7 @@ from app.schemas import (
     VibeView,
 )
 from app.services.preference_service import PreferenceService
+from app.services.stamp_taxonomy import STAMP_LABELS
 
 INTEREST_LABELS: dict[str, str] = {
     InterestSlug.MUSIC.value: "Music",
@@ -76,6 +77,10 @@ class VibeService:
             moods=[
                 VibeOption(value=value, label=label)
                 for value, label in MOOD_LABELS.items()
+            ],
+            stamps=[
+                VibeOption(value=value, label=label)
+                for value, label in STAMP_LABELS.items()
             ],
             genders=preferences.catalog_genders(),
             looking_for=preferences.catalog_looking_for(),
