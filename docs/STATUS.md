@@ -13,6 +13,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Anonymous cookie session | ✅ | resume, rename, logout, IP rate limit |
 | Realtime 1:1 chat | ✅ | WS envelope, ack, idempotent sends, typing |
 | Matchmaking | ✅ | Redis FIFO, Postgres truth, cross-instance pub/sub |
+| Matching compatibility | ✅ v1 | 12-candidate FIFO window; weighted interests/intent/mood + wait bonus; human summary |
 | Presence + disconnect grace | ✅ | 30s grace, partner-lost handling, replay |
 | Report / block / evidence | ✅ | moderation repository, block-aware matching |
 | Themes | ✅ | classic / christmas / midnight |
@@ -30,6 +31,33 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Matching compatibility v1
+
+**Problem:** strict FIFO paired whoever clicked at the same second, ignoring the
+curated vibe they had just chosen.
+
+**What shipped:**
+
+- `app/services/compatibility_service.py`: deterministic score from shared
+  interests (2 each, max 4), same intent (2), same mood (1), and a capped wait
+  bonus (up to 1 over 10 minutes). No gender, location, or popularity signals.
+- Matchmaking now pops a short 12-candidate FIFO window, hard-filters each one
+  through the existing safety checks, scores the survivors, and claims the best.
+  Non-selected candidates are returned to their original queue positions.
+- The match stores `compatibility_score` (debug only) and `match_summary` (one
+  human sentence). `queue.matched`, `match.resumed`, and
+  `hello.ack.active_match` gain an optional `context.summary`.
+- Frontend shows the sentence as a single quiet line in the empty state, never a
+  percentage.
+- Tests: 6 pure scorer tests + a realtime test proving the summary is identical
+  for both sides and survives resume.
+- Migration: `20261211_8b1f0c2d4e6a_match_compatibility.py`.
+
+**Verified (2026-12-11):** `ruff` clean, full backend suite **28 passed** against
+real Postgres + Redis, `npm run build` passes.
 
 ---
 
@@ -92,14 +120,12 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 ## Next (in order)
 
-1. Matching compatibility v1: weighted interest/intent/mood score over longest-wait,
-   with a human match intro sentence.
-2. Preferences: gender, looking-for, fallback, Safe Lane.
-3. Positive stamps + Spark.
-4. Connections + shared streak.
-5. Games (Connect 4, This or That, Would You Rather).
-6. Echoes wall (text, human review).
-7. Theme Studio + PWA/push.
+1. Preferences: gender, looking-for, fallback, Safe Lane.
+2. Positive stamps + Spark.
+3. Connections + shared streak.
+4. Games (Connect 4, This or That, Would You Rather).
+5. Echoes wall (text, human review).
+6. Theme Studio + PWA/push.
 
 ---
 

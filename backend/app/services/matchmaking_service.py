@@ -21,6 +21,7 @@ from app.realtime.channels import publish, user_channel
 from app.repositories.matches import MatchRepository
 from app.repositories.sessions import SessionRepository
 from app.schemas import PublicStats, VibeView
+from app.services.compatibility_service import Compatibility, score_pair
 from app.services.legal_service import LegalService
 from app.services.match_lifecycle import MatchLifecycle
 from app.services.presence_service import QUEUE_KEY, PresenceService
@@ -51,6 +52,9 @@ return 0
 """
 
 QUEUE_MAX_AGE_MS = 20 * 60 * 1000
+# A joiner scans a short window of the queue, not all of it: enough to prefer a
+# compatible partner without turning a cheap FIFO into an expensive global sort.
+MATCH_SCAN_LIMIT = 12
 
 
 @dataclass
@@ -58,6 +62,15 @@ class QueueJoinResult:
     queued: bool
     match_id: uuid.UUID | None = None
     resumed: bool = False
+
+
+@dataclass
+class WaitingCandidate:
+    """A popped queue member that passed every hard safety filter."""
+
+    session: AnonymousSession
+    queue_score: float
+    compatibility: Compatibility
 
 
 @dataclass
@@ -81,6 +94,11 @@ class MatchSnapshot:
             "match_id": self.match.id,
             "started_at": self.match.started_at,
             "partner": self.partner_payload(),
+            "context": (
+                {"summary": self.match.match_summary}
+                if self.match.match_summary
+                else None
+            ),
             "messages": [
                 {
                     "message_id": message.seq,
@@ -150,7 +168,49 @@ class MatchmakingService:
         except RedisError as exc:
             raise service_unavailable("Matching is briefly unavailable.") from exc
 
-        for _ in range(8):
+        candidates = await self._pop_candidates(db, session, now_ms)
+        # Highest compatibility first; an equal score keeps the longest waiter.
+        candidates.sort(
+            key=lambda candidate: (
+                -candidate.compatibility.score,
+                candidate.queue_score,
+            )
+        )
+
+        for candidate in candidates:
+            match = await self._create_match(db, session, candidate)
+            if match is not None:
+                await self._requeue(
+                    [other for other in candidates if other is not candidate]
+                )
+                return QueueJoinResult(queued=False, match_id=match.id)
+
+        # Nobody in this shortlist could be claimed. Put them back exactly where
+        # they were and keep this session queued; a later join can try again.
+        await self._requeue(candidates)
+
+        match_id = await self._match_pointer(session.id)
+        if match_id is not None:
+            match = await MatchRepository(db).get(match_id)
+            if match is not None and match.status.value == "active":
+                return QueueJoinResult(queued=False, match_id=match.id, resumed=True)
+            await self._redis.delete(self._presence.match_key(session.id))
+
+        await self._redis.zadd(QUEUE_KEY, {str(session.id): now_ms})
+        return QueueJoinResult(queued=True)
+
+    async def _pop_candidates(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        now_ms: int,
+    ) -> list[WaitingCandidate]:
+        """Pop and score a short FIFO window. Hard safety filters run first."""
+        repo = SessionRepository(db)
+        viewer_interests = await repo.interests_for(session.id)
+        candidates: list[WaitingCandidate] = []
+
+        for _ in range(MATCH_SCAN_LIMIT):
             try:
                 popped = await self._redis.eval(
                     _POP_OR_JOIN, 1, QUEUE_KEY, now_ms, str(session.id)
@@ -159,15 +219,7 @@ class MatchmakingService:
                 raise service_unavailable("Matching is briefly unavailable.") from exc
 
             if not popped:
-                match_id = await self._match_pointer(session.id)
-                if match_id is not None:
-                    match = await MatchRepository(db).get(match_id)
-                    if match is not None and match.status.value == "active":
-                        return QueueJoinResult(
-                            queued=False, match_id=match.id, resumed=True
-                        )
-                    await self._redis.delete(self._presence.match_key(session.id))
-                return QueueJoinResult(queued=True)
+                break
 
             try:
                 partner_id = uuid.UUID(str(popped[0]))
@@ -175,19 +227,42 @@ class MatchmakingService:
             except (ValueError, IndexError):
                 continue
 
-            partner = await SessionRepository(db).get_by_id(partner_id)
+            partner = await repo.get_by_id(partner_id)
             if not await self._candidate_ok(db, session, partner):
                 continue
 
-            match = await self._create_match(db, session, partner, partner_score)
-            if match is not None:
-                return QueueJoinResult(queued=False, match_id=match.id)
+            compatibility = score_pair(
+                viewer_interests=viewer_interests,
+                viewer_intent=session.intent,
+                viewer_mood=session.mood,
+                partner_interests=await repo.interests_for(partner.id),
+                partner_intent=partner.intent,
+                partner_mood=partner.mood,
+                waited_ms=max(0.0, now_ms - partner_score),
+            )
+            candidates.append(
+                WaitingCandidate(
+                    session=partner,
+                    queue_score=partner_score,
+                    compatibility=compatibility,
+                )
+            )
 
-            # The candidate was claimed by another match; loop and try the next one.
-            now_ms = int(time.time() * 1000)
+        return candidates
 
-        await self._redis.zadd(QUEUE_KEY, {str(session.id): now_ms})
-        return QueueJoinResult(queued=True)
+    async def _requeue(self, candidates: list[WaitingCandidate]) -> None:
+        if not candidates:
+            return
+        try:
+            await self._redis.zadd(
+                QUEUE_KEY,
+                {
+                    str(candidate.session.id): candidate.queue_score
+                    for candidate in candidates
+                },
+            )
+        except RedisError:
+            logger.warning("could not requeue compatibility candidates", exc_info=True)
 
     async def _candidate_ok(
         self,
@@ -216,9 +291,9 @@ class MatchmakingService:
         self,
         db: AsyncSession,
         session: AnonymousSession,
-        partner: AnonymousSession,
-        partner_score: float,
+        candidate: WaitingCandidate,
     ) -> Match | None:
+        partner = candidate.session
         repo = MatchRepository(db)
         # Advisory locks make "no active match" + create atomic across API instances.
         for session_id in sorted([str(session.id), str(partner.id)]):
@@ -231,13 +306,14 @@ class MatchmakingService:
             partner.id
         ):
             await db.rollback()
-            try:
-                await self._redis.zadd(QUEUE_KEY, {str(partner.id): partner_score})
-            except RedisError:
-                logger.warning("could not requeue displaced candidate", exc_info=True)
             return None
 
-        match = await repo.create(session.id, partner.id)
+        match = await repo.create(
+            session.id,
+            partner.id,
+            compatibility_score=candidate.compatibility.score,
+            match_summary=candidate.compatibility.summary,
+        )
         await db.commit()
 
         try:

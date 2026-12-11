@@ -238,6 +238,54 @@ def test_match_payload_carries_partner_vibe_and_survives_resume():
         http_b.close()
 
 
+def test_match_context_explains_shared_interests_without_a_score():
+    http_a, _ = make_session(
+        "CompatA",
+        vibe={
+            "interests": ["music", "films", "games"],
+            "intent": "deep",
+            "mood": "curious",
+        },
+    )
+    http_b, _ = make_session(
+        "CompatB",
+        vibe={
+            "interests": ["films", "music", "books"],
+            "intent": "deep",
+            "mood": "cozy",
+        },
+    )
+    a = b = a2 = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+
+        a.send("queue.join")
+        a.until("queue.joined")
+        b.send("queue.join")
+        matched_b = b.until("queue.matched")
+        matched_a = a.until("queue.matched")
+
+        expected = "You both like Music and Films & TV."
+        assert matched_a["payload"]["context"]["summary"] == expected
+        assert matched_b["payload"]["context"]["summary"] == expected
+        assert "compatibility_score" not in matched_a["payload"]
+
+        a.close()
+        a = None
+        b.until("presence.update")
+
+        a2 = open_socket(http_a, "A2")
+        resumed = a2.until("match.resumed")
+        assert resumed["payload"]["context"]["summary"] == expected
+    finally:
+        for socket in (a, a2, b):
+            if socket is not None:
+                socket.close()
+        http_a.close()
+        http_b.close()
+
+
 def test_websocket_requires_hello_and_cookie():
     http, _ = make_session("HandshakeTester")
     try:

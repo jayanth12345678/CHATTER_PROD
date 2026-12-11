@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Identity,
     Index,
@@ -73,6 +74,9 @@ class Match(UUIDPrimaryKeyMixin, Base):
         ForeignKey("sessions.id", ondelete="SET NULL")
     )
     end_reason: Mapped[str | None] = mapped_column(String(32))
+    # Stored for debugging and the human match intro; never exposed as a number.
+    compatibility_score: Mapped[float | None] = mapped_column(Float)
+    match_summary: Mapped[str | None] = mapped_column(String(200))
 
 
 class Message(Base):

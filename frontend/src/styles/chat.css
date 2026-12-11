@@ -1278,6 +1278,13 @@
   color: var(--ink-mute);
 }
 
+.conversation-intro .intro-context {
+  max-width: 46ch;
+  font-size: 11px;
+  color: var(--ink-soft);
+  opacity: 0.86;
+}
+
 .intro-deck {
   display: inline-flex;
   align-items: center;

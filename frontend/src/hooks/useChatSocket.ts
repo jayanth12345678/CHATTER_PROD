@@ -9,7 +9,9 @@ import type {
   EndedState,
   Envelope,
   ErrorPayload,
+  MatchContext,
   MatchPayload,
+  PartnerView,
   QueueJoinedPayload,
   QueueState,
   ReportCategory,
@@ -33,7 +35,8 @@ interface HelloAckPayload {
   active_match?: {
     match_id: string;
     started_at: string;
-    partner: { display_name: string; online: boolean };
+    partner: PartnerView;
+    context?: MatchContext | null;
   } | null;
 }
 
@@ -66,6 +69,7 @@ function toMatch(payload: MatchPayload): ChatMatch {
     matchId: payload.match_id,
     startedAt: payload.started_at,
     partner: payload.partner,
+    summary: payload.context?.summary ?? undefined,
   };
 }
 
@@ -220,6 +224,7 @@ export function useChatSocket({
             matchId: payload.active_match.match_id,
             startedAt: payload.active_match.started_at,
             partner: payload.active_match.partner,
+            summary: payload.active_match.context?.summary ?? undefined,
           };
           matchRef.current = next;
           setMatch(next);

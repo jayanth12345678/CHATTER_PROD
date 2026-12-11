@@ -74,12 +74,12 @@ Rules:
 | Event | Payload | Notes |
 |---|---|---|
 | `hello.ack` | `{server_time, session:{display_name}, consent_current, active_match?}` | Sent after a valid `hello`. `active_match` is a snapshot when a match survived a disconnect. |
-| `match.resumed` | `{match_id, partner:{display_name, online, vibe}, started_at, messages:[...]}` | Sent right after `hello.ack` when the session had an active match. Messages are the last 50, oldest first. |
+| `match.resumed` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...]}` | Sent right after `hello.ack` when the session had an active match. Messages are the last 50, oldest first. |
 | `pong` | `{server_time}` | Reply to `ping`. |
 | `ack` | `{for, accepted, server_ts}` | Echo of the client seq. |
 | `queue.joined` | `{position, queued_at, online_count}` | Sent in reply to `queue.join` when no partner was found yet. |
 | `queue.left` | `{}` | Confirms `queue.leave`. |
-| `queue.matched` | `{match_id, partner:{display_name, online, vibe}, started_at, messages:[...]}` | Both people receive this. `messages` is usually empty. |
+| `queue.matched` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...]}` | Both people receive this. `messages` is usually empty. |
 | `chat.message` | `{message_id, client_msg_id, sender, body, ts, seq}` | `sender` is `"you"` or `"stranger"`, resolved per connection. Echoed to both. `client_msg_id` lets the sender reconcile optimistic UI. |
 | `chat.typing` | `{is_typing}` | Sent to both; clients ignore their own. |
 | `chat.ended` | `{reason, by, ended_at}` | `reason`: `left`, `partner_lost`, `reported`, `blocked`, `timeout`, `shutdown`. `by`: `you`, `stranger`, or `system`. |
@@ -107,6 +107,20 @@ Rules:
 skipped vibe onboarding sends empty interests and `null` intent/mood. Vibe is a
 conversation starter, not a profile: it is never searchable or public outside the
 current match.
+
+### Match context
+
+`context` is an optional object on `queue.matched`, `match.resumed`, and
+`hello.ack.active_match`. The launch contract is one human sentence:
+
+```json
+{ "summary": "You both like Music and Films & TV." }
+```
+
+It never contains a compatibility percentage, score, gender, or location. When the
+queue picked a wildcard pair the sentence is
+`"A wildcard match — different vibes, same curiosity."`. Clients may omit it if
+`null`.
 
 ### `chat.message` ordering
 

@@ -90,6 +90,11 @@ async def _send_hello(connection: SessionConnection, session: AnonymousSession) 
             "match_id": snapshot.match.id,
             "started_at": snapshot.match.started_at,
             "partner": snapshot.partner_payload(),
+            "context": (
+                {"summary": snapshot.match.match_summary}
+                if snapshot.match.match_summary
+                else None
+            ),
         }
     await connection.send_event(
         "hello.ack",

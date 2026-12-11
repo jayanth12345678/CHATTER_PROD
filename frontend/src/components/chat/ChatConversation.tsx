@@ -229,6 +229,9 @@ export function ChatConversation({
         {messages.length === 0 ? (
           <div className="conversation-intro">
             <p>Say hi to {match.partner.display_name}.</p>
+            {match.summary ? (
+              <p className="intro-context">{match.summary}</p>
+            ) : null}
             <button
               type="button"
               className="intro-deck"

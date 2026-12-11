@@ -22,6 +22,9 @@ class MatchRepository:
         self,
         session_a_id: uuid.UUID,
         session_b_id: uuid.UUID,
+        *,
+        compatibility_score: float | None = None,
+        match_summary: str | None = None,
     ) -> Match:
         row = Match(
             session_a_id=session_a_id,
@@ -29,6 +32,8 @@ class MatchRepository:
             status=MatchStatus.ACTIVE,
             started_at=now_utc(),
             last_activity_at=now_utc(),
+            compatibility_score=compatibility_score,
+            match_summary=match_summary,
         )
         self._db.add(row)
         await self._db.flush()

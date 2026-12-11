@@ -129,10 +129,15 @@ export interface ApiMessage {
   ts: string;
 }
 
+export interface MatchContext {
+  summary?: string | null;
+}
+
 export interface MatchPayload {
   match_id: string;
   started_at: string;
   partner: PartnerView;
+  context?: MatchContext | null;
   messages: ApiMessage[];
 }
 
@@ -179,6 +184,7 @@ export interface ChatMatch {
   matchId: string;
   startedAt: string;
   partner: PartnerView;
+  summary?: string;
 }
 
 export interface ChatMessage {
