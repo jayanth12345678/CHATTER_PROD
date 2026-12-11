@@ -1,17 +1,30 @@
 import {
   ArrowUpRight,
+  BellRing,
   DoorOpen,
+  Flame,
   Lock,
   ShieldCheck,
   Sparkles,
   Ticket,
   Users,
+  X,
 } from "lucide-react";
 import { sparkExpiryLabel } from "../../lib/chatCopy";
-import type { SparkNotice, StampView } from "../../lib/types";
+import type {
+  SavedConnection,
+  SparkNotice,
+  StampView,
+} from "../../lib/types";
 import { StatsRow } from "../StatsRow";
 import { useStats } from "../../hooks/useStats";
 import { Radar } from "./Radar";
+
+function streakLabel(connection: SavedConnection): string {
+  if (connection.streak_days <= 0) return "New connection";
+  const days = `${connection.streak_days}-day streak`;
+  return connection.streak_today ? `${days} · talked today` : days;
+}
 
 export function Lobby({
   displayName,
@@ -19,14 +32,31 @@ export function Lobby({
   starting,
   stamps,
   spark,
+  connections = [],
+  ringingId,
+  keepingSpark,
+  withdrawingSpark,
+  onRing,
+  onRemove,
+  onKeep,
+  onWithdraw,
 }: {
   displayName: string;
   onStart: () => void;
   starting: boolean;
   stamps?: StampView[];
   spark?: SparkNotice | null;
+  connections?: SavedConnection[];
+  ringingId?: string | null;
+  keepingSpark?: boolean;
+  withdrawingSpark?: boolean;
+  onRing?: (connectionId: string) => void;
+  onRemove?: (connection: SavedConnection) => void;
+  onKeep?: (matchId: string) => void;
+  onWithdraw?: () => void;
 }) {
   const { stats } = useStats();
+  const sparkState = spark?.connectionState ?? "open";
 
   return (
     <section className="lobby" aria-labelledby="lobby-title">
@@ -95,6 +125,96 @@ export function Lobby({
             <span className="mono">
               Private · {sparkExpiryLabel(spark.expiresAt)}
             </span>
+            {sparkState === "open" ? (
+              <button
+                type="button"
+                className="keep-inline"
+                onClick={() => onKeep?.(spark.matchId)}
+                disabled={!onKeep || keepingSpark}
+              >
+                {keepingSpark ? "Keeping…" : "Keep connection"}
+              </button>
+            ) : sparkState === "keeping" ? (
+              <span className="keep-inline-note">
+                <span>
+                  Kept privately. It becomes a connection if they keep it too.
+                </span>
+                {onWithdraw ? (
+                  <button
+                    type="button"
+                    className="text-button keep-withdraw"
+                    onClick={onWithdraw}
+                    disabled={withdrawingSpark}
+                  >
+                    {withdrawingSpark ? "Withdrawing…" : "Withdraw"}
+                  </button>
+                ) : null}
+              </span>
+            ) : (
+              <span className="keep-inline-note">
+                Connection saved. Ring them below.
+              </span>
+            )}
+          </div>
+        ) : null}
+
+        {connections.length > 0 ? (
+          <div className="connections-shelf" aria-label="Your saved connections">
+            <div className="connections-head">
+              <span className="mono">
+                Your connections <b>{connections.length}</b>
+              </span>
+              <span className="mono">Ring when they're online</span>
+            </div>
+            <ul className="connection-list">
+              {connections.map((connection) => (
+                <li className="connection-row" key={connection.id}>
+                  <i
+                    className={`connection-presence${
+                      connection.online ? " is-online" : ""
+                    }`}
+                    aria-hidden
+                  />
+                  <span className="connection-who">
+                    <strong>{connection.partner_name}</strong>
+                    <span className="connection-meta">
+                      <Flame size={10} aria-hidden />
+                      {streakLabel(connection)}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm connection-ring"
+                    disabled={!connection.online || ringingId === connection.id}
+                    title={
+                      connection.online
+                        ? `Open a private room with ${connection.partner_name}`
+                        : `${connection.partner_name} is away right now`
+                    }
+                    onClick={() => onRing?.(connection.id)}
+                  >
+                    <BellRing size={13} aria-hidden />
+                    {ringingId === connection.id
+                      ? "Ringing…"
+                      : connection.online
+                        ? "Ring"
+                        : "Away"}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button connection-remove"
+                    aria-label={`Remove connection with ${connection.partner_name}`}
+                    title="Remove connection"
+                    onClick={() => onRemove?.(connection)}
+                  >
+                    <X size={13} aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="connections-note">
+              Saved to this anonymous session. Signing out removes them.
+            </p>
           </div>
         ) : null}
       </div>

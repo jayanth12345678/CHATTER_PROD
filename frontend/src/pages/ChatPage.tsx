@@ -14,11 +14,13 @@ import { Onboarding } from "../components/consent/Onboarding";
 import { ErrorPanel, PageLoader } from "../components/Feedback";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useChatSocket, type ChatSocket } from "../hooks/useChatSocket";
-import { messageFor } from "../lib/api";
+import { api, messageFor } from "../lib/api";
 import type {
   ConnectionState,
   ReportCategory,
+  SavedConnection,
   SessionMe,
+  SparkNotice,
 } from "../lib/types";
 import { useSession } from "../state/SessionContext";
 import { useToast } from "../state/ToastContext";
@@ -101,6 +103,19 @@ export function ChatPage() {
     }
   }, [socket.spark?.matchId, socket.rating.status, refreshSession]);
 
+  useEffect(() => {
+    if (
+      socket.keepUi.status === "keeping" ||
+      socket.keepUi.status === "connected"
+    ) {
+      void refreshSession();
+    }
+  }, [socket.keepUi.status, socket.keepUi.matchId, refreshSession]);
+
+  useEffect(() => {
+    if (socket.connectionReady) void refreshSession();
+  }, [socket.connectionReady?.connection_id, refreshSession]);
+
   if (loading) {
     return <PageLoader label="Opening your anonymous session" />;
   }
@@ -174,10 +189,44 @@ function ChatRoom({
       : "Chat — Chatter",
   );
   const navigate = useNavigate();
-  const { rename, updatePreferences, logout } = useSession();
+  const { rename, updatePreferences, logout, refreshSession } = useSession();
   const { push } = useToast();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [railOpen, setRailOpen] = useState(false);
+  const [ringingId, setRingingId] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<SavedConnection | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<SparkNotice | null>(null);
+
+  // Presence is best-effort and only refreshed on session reads. While the
+  // lobby shows connections, poll quietly so "Ring" is not stale, and refresh
+  // as soon as the tab comes back into focus.
+  useEffect(() => {
+    if (
+      !me.connections?.length ||
+      socket.match ||
+      socket.queue ||
+      socket.searchStartedAt ||
+      socket.ended
+    ) {
+      return;
+    }
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") void refreshSession();
+    };
+    const timer = window.setInterval(refreshIfVisible, 30_000);
+    window.addEventListener("focus", refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshIfVisible);
+    };
+  }, [
+    me.connections?.length,
+    socket.match,
+    socket.queue,
+    socket.searchStartedAt,
+    socket.ended,
+    refreshSession,
+  ]);
 
   useEffect(() => {
     if (!socket.match) {
@@ -254,6 +303,64 @@ function ChatRoom({
     }
   };
 
+  const keepSpark = async (matchId: string) => {
+    const result = await socket.keepSpark(matchId);
+    if (!result) {
+      push("That Spark couldn't be kept. Try again in a moment.", "error");
+    } else if (result.message) {
+      push(result.message, "info");
+    } else if (result.state === "connected") {
+      push("Connection saved. Ring each other from the lobby.", "success");
+    } else {
+      push(
+        "Kept privately. If they keep it too, it becomes a connection.",
+        "info",
+      );
+    }
+    await refreshSession();
+  };
+
+  const withdrawSpark = async () => {
+    const target = withdrawTarget;
+    setWithdrawTarget(null);
+    if (!target?.connectionId) return;
+    try {
+      await api.removeConnection(target.connectionId);
+      socket.resetSparkKeep(target.matchId);
+      push(
+        "Keep withdrawn. The Spark stays open until it fades, and they are not told.",
+        "info",
+      );
+      await refreshSession();
+    } catch (error) {
+      push(messageFor(error), "error");
+    }
+  };
+
+  const ringConnection = async (connectionId: string) => {
+    setRingingId(connectionId);
+    try {
+      await api.ringConnection(connectionId);
+    } catch (error) {
+      push(messageFor(error), "error");
+    } finally {
+      setRingingId(null);
+    }
+  };
+
+  const removeConnection = async () => {
+    const target = removeTarget;
+    setRemoveTarget(null);
+    if (!target) return;
+    try {
+      await api.removeConnection(target.id);
+      push(`${target.partner_name} was removed from your connections.`, "info");
+      await refreshSession();
+    } catch (error) {
+      push(messageFor(error), "error");
+    }
+  };
+
   const signOut = async () => {
     setDialog(null);
     try {
@@ -271,15 +378,34 @@ function ChatRoom({
   };
 
   const partnerName = socket.match?.partner.display_name ?? "";
-  const sparkNotice =
+  const baseSpark =
     socket.spark ??
     (me.spark
       ? {
           matchId: me.spark.match_id,
           partnerName: me.spark.partner_name,
           expiresAt: me.spark.expires_at,
+          connectionState: me.spark.connection_state ?? "open",
+          connectionId: me.spark.connection_id ?? null,
         }
       : null);
+  const liveKeep =
+    baseSpark &&
+    socket.keepUi.matchId === baseSpark.matchId &&
+    socket.keepUi.status !== "idle" &&
+    socket.keepUi.status !== "error"
+      ? socket.keepUi.status
+      : null;
+  const sparkNotice = baseSpark
+    ? {
+        ...baseSpark,
+        connectionState:
+          liveKeep === "sending"
+            ? "open"
+            : liveKeep ?? baseSpark.connectionState,
+      }
+    : null;
+  const connections = me.connections ?? [];
 
   return (
     <main id="main" className="chat-page">
@@ -345,8 +471,19 @@ function ChatRoom({
                       ended={socket.ended}
                       rating={socket.rating}
                       spark={socket.spark}
+                      keep={socket.keepUi}
                       onRate={socket.rateChat}
+                      onKeep={() => {
+                        const spark = socket.spark;
+                        if (spark) void keepSpark(spark.matchId);
+                      }}
+                      onWithdraw={
+                        socket.spark?.connectionId
+                          ? () => setWithdrawTarget(socket.spark)
+                          : undefined
+                      }
                       onFindAgain={startMatching}
+                      onBackToLobby={socket.dismissEnded}
                       onHome={() => navigate("/")}
                     />
                   ) : socket.queue || socket.searchStartedAt ? (
@@ -362,6 +499,17 @@ function ChatRoom({
                       starting={false}
                       stamps={me.session.stamps}
                       spark={sparkNotice}
+                      connections={connections}
+                      ringingId={ringingId}
+                      keepingSpark={socket.keepUi.status === "sending"}
+                      onKeep={(matchId) => void keepSpark(matchId)}
+                      onRing={(connectionId) => void ringConnection(connectionId)}
+                      onRemove={setRemoveTarget}
+                      onWithdraw={
+                        sparkNotice?.connectionId
+                          ? () => setWithdrawTarget(sparkNotice)
+                          : undefined
+                      }
                     />
                   )}
                 </div>
@@ -433,10 +581,31 @@ function ChatRoom({
       />
 
       <ConfirmDialog
+        open={Boolean(withdrawTarget)}
+        eyebrow="Connections"
+        title={`Withdraw your keep for ${withdrawTarget?.partnerName ?? "this Spark"}?`}
+        body="The Spark stays open until it fades, but you will not become a connection unless you both keep it again. They are never told that you withdrew."
+        confirmLabel="Withdraw keep"
+        onConfirm={() => void withdrawSpark()}
+        onClose={() => setWithdrawTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(removeTarget)}
+        eyebrow="Connections"
+        title={`Remove ${removeTarget?.partner_name ?? "this connection"}?`}
+        body="This removes the saved connection for both of you. They are not told why, and you won't be matched through it again. You can still meet someone new in the queue."
+        confirmLabel="Remove connection"
+        tone="danger"
+        onConfirm={() => void removeConnection()}
+        onClose={() => setRemoveTarget(null)}
+      />
+
+      <ConfirmDialog
         open={dialog === "logout"}
         eyebrow="Your session"
         title="Sign out of Chatter?"
-        body="This closes your anonymous session on this device. If you're in a chat, the stranger will see you disconnect and the conversation will close."
+        body="This closes your anonymous session on this device and removes your saved connections. If you're in a chat, the stranger will see you disconnect and the conversation will close."
         confirmLabel="Sign out"
         tone="danger"
         onConfirm={() => void signOut()}

@@ -26,6 +26,7 @@ class MatchRepository:
         *,
         compatibility_score: float | None = None,
         match_summary: str | None = None,
+        connection_id: uuid.UUID | None = None,
     ) -> Match:
         row = Match(
             session_a_id=session_a_id,
@@ -35,6 +36,7 @@ class MatchRepository:
             last_activity_at=now_utc(),
             compatibility_score=compatibility_score,
             match_summary=match_summary,
+            connection_id=connection_id,
         )
         self._db.add(row)
         await self._db.flush()
@@ -51,6 +53,19 @@ class MatchRepository:
                 (Match.session_a_id == session_id) | (Match.session_b_id == session_id),
             )
             .order_by(Match.started_at.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_active_for_connection(
+        self, connection_id: uuid.UUID
+    ) -> Match | None:
+        result = await self._db.execute(
+            select(Match)
+            .where(
+                Match.status == MatchStatus.ACTIVE,
+                Match.connection_id == connection_id,
+            )
             .limit(1)
         )
         return result.scalar_one_or_none()

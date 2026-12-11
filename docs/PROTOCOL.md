@@ -80,19 +80,21 @@ Rules:
 | `ack` | `{for, accepted, server_ts}` | Echo of the client seq. |
 | `queue.joined` | `{position, queued_at, online_count}` | Sent in reply to `queue.join` when no partner was found yet, or after `hello.ack` when a reconnect found the session still waiting in the queue. |
 | `queue.left` | `{}` | Confirms `queue.leave`. |
-| `queue.matched` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...]}` | Both people receive this. `messages` is usually empty. |
+| `queue.matched` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...]}` | Both people receive this for a queue match. `messages` is usually empty. |
+| `connection.matched` | Same shape as `queue.matched`, with `context.connection:true` | Sent instead of `queue.matched` when a saved connection opens a private room. |
 | `chat.message` | `{message_id, client_msg_id, sender, body, ts, seq}` | `sender` is `"you"` or `"stranger"`, resolved per connection. Echoed to both. `client_msg_id` lets the sender reconcile optimistic UI. |
 | `chat.typing` | `{is_typing}` | Sent to both; clients ignore their own. |
-| `chat.ended` | `{match_id, reason, by, ended_at, rating_eligible, rating_reason?}` | `reason`: `left`, `partner_lost`, `reported`, `blocked`, `timeout`, `shutdown`. `by`: `you`, `stranger`, or `system`. |
+| `chat.ended` | `{match_id, reason, by, ended_at, rating_eligible, rating_reason?, from_connection?}` | `reason`: `left`, `partner_lost`, `reported`, `blocked`, `timeout`, `shutdown`. `by`: `you`, `stranger`, or `system`. `from_connection` is `true` for a room opened by a saved connection. |
 | `vibe.rated` | `{match_id, verdict, tags, already_rated, spark?}` | Confirms the sender's own note. `spark` is present only when this note completed a mutual yes. |
 | `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
+| `connection.ready` | `{connection_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
 | `error` | `{code, message, retryable, for_seq?, retry_after_ms?}` | Never closes unless documented. |
 | `session.replaced` | `{replaced_by, connection_id}` | Internal pub/sub event. The stale socket closes `4005`. New sockets ignore it. |
 
 ### Partner object
 
-`partner` appears in `match.resumed`, `queue.matched`, and `hello.ack.active_match`:
+`partner` appears in `match.resumed`, `queue.matched`, `connection.matched`, and `hello.ack.active_match`:
 
 ```json
 {
@@ -113,8 +115,9 @@ current match.
 
 ### Match context
 
-`context` is an optional object on `queue.matched`, `match.resumed`, and
-`hello.ack.active_match`. The launch contract is one human sentence:
+`context` is an optional object on `queue.matched`, `connection.matched`,
+`match.resumed`, and `hello.ack.active_match`. The launch contract is one human
+sentence:
 
 ```json
 { "summary": "You both like Music and Films & TV." }
@@ -122,8 +125,9 @@ current match.
 
 It never contains a compatibility percentage, score, gender, or location. When the
 queue picked a wildcard pair the sentence is
-`"A wildcard match — different vibes, same curiosity."`. Clients may omit it if
-`null`.
+`"A wildcard match — different vibes, same curiosity."`. For a room opened from a
+saved connection it also carries `"connection": true`, which is the only marker the
+client uses to show the kept-chat state. Clients may omit `context` if `null`.
 
 ### Post-chat notes and Spark
 
@@ -157,18 +161,26 @@ Rules enforced by the server, not the client:
 5. At most 20 notes per session per UTC day.
 6. One note per `(match_id, session)`; a retry returns the stored note with
    `already_rated: true` and never creates a second row.
+7. A room opened from a saved connection is never rated. Keeping the connection
+   already answered the Spark, so `rating_eligible` is false with
+   `rating_reason: "connection_chat"`.
 
 `chat.ended` carries the server's eligibility decision so the client can show or
 hide the note card without guessing: `rating_eligible` is a boolean, and
 `rating_reason` is present only when false. Reasons are stable short codes:
 `too_short`, `too_few_messages`, `reported`, `blocked`, `still_active`,
-`new_session`, `already_rated`, `not_participant`, `no_match`.
+`new_session`, `already_rated`, `not_participant`, `no_match`,
+`connection_chat`.
 
 The other person is **never** told the verdict or tags. If both verdicts are
 `would`, the server creates a Spark row (7-day expiry) and sends `spark.created`
 to both user channels. If one says `would` and the other says `unsure` or `no`,
 no event, notification, or reveal happens — ever. A Spark carries no tags and no
 verdict of the counterpart.
+
+A Spark is an **offer**, not a saved connection. Each person can keep it privately;
+keeping is not shown to the other person until both have kept it. Section 8 covers
+the keep, ring, removal, and streak contract.
 
 The sender's own note is echoed as `vibe.rated`. It is the only place the sender
 sees their own tags after submitting. Received stamps are aggregated on the
@@ -197,6 +209,14 @@ render immediately and are replaced when the server echo arrives.
 | `MATCH_ENDED` | no | The match was already ended. |
 | `NO_MATCH` | no | Reconnect race: the match is gone. |
 | `RATING_NOT_ELIGIBLE` | no | The match or session does not meet the post-chat note rules. `details.reason` carries the stable code. |
+| `SPARK_NOT_FOUND` | no | Keep called for a match the session has no Spark for. |
+| `SPARK_EXPIRED` | no | The Spark's 7-day offer window has passed. |
+| `CONNECTION_NOT_FOUND` | no | Connection missing, not yours, or a pending keep you do not own. |
+| `CONNECTION_UNAVAILABLE` | no | The connection is frozen/ended, the partner is unavailable, or a block exists. |
+| `CHAT_ACTIVE` | no | Removing a connection while a room from it is still active. |
+| `PARTNER_BUSY` | yes | Ring: the partner is already in another chat. |
+| `PARTNER_AWAY` | yes | Ring: the partner is not online. |
+| `SOCKET_REQUIRED` | yes | Ring or matching needs a live socket. |
 | `FORBIDDEN` | no | Not a participant in that match. |
 | `INTERNAL` | yes | Unexpected server error. |
 | `SERVICE_UNAVAILABLE` | yes | Redis or the database is unavailable. |
@@ -250,7 +270,56 @@ Browser A                     Server                       Browser B
    queue entry. After the grace window an offline session is removed from the
    queue, so a closed tab cannot be matched.
 
-## 8. Deliberate limitations
+## 8. Saved connections
+
+A Spark is not a connection. It is an offer both people can accept privately:
+
+1. `POST /v1/connections/keep` with `{"match_id": "..."}` stores **only the caller's**
+   keep. The response is `keeping` whether the other person has not answered yet or
+   already kept first. The other person is never told.
+2. When both keeps exist, one row becomes `active` and `connection.ready` is sent to
+   both. Nobody is saved automatically, and a Spark still expires after 7 days if only
+   one person keeps it.
+3. A pending keep can be withdrawn by its owner with `DELETE /v1/connections/{id}`.
+   The other person is never told, and the Spark becomes open again until it fades.
+   Unowned pending keeps are not visible and cannot be deleted (`404`).
+4. Three active connections (or pending offers the caller kept that have not expired)
+   are the v1 limit (`CONNECTION_LIMIT`, default 3). A full list is a neutral capacity
+   message, never a rejection from the other person.
+5. `GET /v1/connections` lists only active links for the caller: partner display name,
+   create time, streak, and best-effort online state.
+
+### Ringing
+
+`POST /v1/connections/{id}/ring` opens a normal private room:
+
+- The caller must be a participant and both sessions must be online and free.
+- `ALREADY_MATCHED`, `PARTNER_BUSY`, `PARTNER_AWAY`, or `SOCKET_REQUIRED` means no room
+  was created. Nobody is pulled out of an active chat.
+- On success both sockets receive `connection.matched` (not `queue.matched`) and enter
+  a normal match room. The response only echoes the match id.
+- `DELETE` is blocked while a room from that connection is active (`CHAT_ACTIVE`).
+
+### Streak
+
+The shared streak belongs to the connection, not one room. A UTC day counts only when
+**both** people sent at least one message in a connection room that day; one message
+from one side does not count. Consecutive days grow the number, a missed day resets it
+to 1 when both speak again, and another message the same day never double-counts. The
+streak never affects matching, safety, or access, and the UI never shows guilt copy.
+
+### Safety and session scope
+
+- A report freezes the connection: it disappears from both shelves, cannot be rung,
+  and the Spark offer is spent. The reported person is not shown the reporter's receipt
+  and is never told that a report happened.
+- A block deletes the connection row outright.
+- Removing an active connection is silent and final: a private tombstone keeps the
+  same Spark from re-opening for either person. The other person is never told a reason.
+- Connections belong to anonymous session cookies. Signing out or clearing cookies
+  ends them; the UI says so. There is no offline inbox in v1.
+
+## 9. Deliberate limitations
 
 - Typing is ephemeral and never stored.
 - Messages are text only; no photos, files or links previews in v1.

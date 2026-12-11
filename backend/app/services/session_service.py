@@ -22,6 +22,7 @@ from app.models.enums import EndReason
 from app.models.sessions import AnonymousSession
 from app.repositories.matches import MatchRepository
 from app.repositories.sessions import SessionRepository
+from app.repositories.connections import ConnectionRepository
 from app.schemas import (
     Acceptance,
     ActiveMatchView,
@@ -34,6 +35,7 @@ from app.schemas import (
     VibeView,
 )
 from app.services.legal_service import LegalService
+from app.services.connection_service import ConnectionService
 from app.services.match_lifecycle import MatchLifecycle
 from app.services.preference_service import PreferenceService
 from app.services.presence_service import PresenceService
@@ -124,7 +126,11 @@ class SessionService:
         consent_current, missing = await self.consent_status(db, session)
         active = await self.active_match_view(db, session.id)
         ratings = RatingService()
+        connections = ConnectionService()
         stamps, stamp_count = await ratings.stamps(db, session.id)
+        spark = await ratings.spark(db, session.id)
+        if spark is not None:
+            spark = await connections.decorate_spark(db, session.id, spark)
         return SessionMe(
             session=SessionView(
                 display_name=session.display_name,
@@ -138,7 +144,8 @@ class SessionService:
                 stamp_count=stamp_count,
             ),
             active_match=active,
-            spark=await ratings.spark(db, session.id),
+            spark=spark,
+            connections=await connections.views(db, session.id),
         )
 
     async def _vibe_view(self, db: AsyncSession, session: AnonymousSession) -> VibeView:
@@ -222,6 +229,9 @@ class SessionService:
             reason=EndReason.LEFT.value,
             by_session_id=session.id,
         )
+        # Connections live on this anonymous session. Signing out severs them
+        # for both people without a notification.
+        await ConnectionRepository(db).delete_for_session(session.id)
         await SessionRepository(db).end(session, reason="user_logout")
         await db.commit()
         try:

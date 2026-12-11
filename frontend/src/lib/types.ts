@@ -72,12 +72,33 @@ export interface SparkView {
   partner_name: string;
   created_at: string;
   expires_at: string;
+  connection_state?: SparkConnectionState;
+  connection_id?: string | null;
+}
+
+export type SparkConnectionState = "open" | "keeping" | "connected";
+
+export interface SavedConnection {
+  id: string;
+  partner_name: string;
+  created_at: string;
+  streak_days: number;
+  streak_today: boolean;
+  online: boolean;
+}
+
+export interface ConnectionKeepResult {
+  state: SparkConnectionState;
+  connection_id?: string | null;
+  message?: string | null;
 }
 
 export interface SparkNotice {
   matchId: string;
   partnerName?: string;
   expiresAt: string;
+  connectionState?: SparkConnectionState;
+  connectionId?: string | null;
 }
 
 export interface MatchPreferences {
@@ -115,6 +136,7 @@ export interface SessionMe {
   session: SessionView;
   active_match: ActiveMatch | null;
   spark?: SparkView | null;
+  connections?: SavedConnection[];
 }
 
 export interface PublicStats {
@@ -169,6 +191,7 @@ export interface ApiMessage {
 
 export interface MatchContext {
   summary?: string | null;
+  connection?: boolean;
 }
 
 export interface MatchPayload {
@@ -209,6 +232,7 @@ export interface EndedPayload {
   ended_at: string;
   rating_eligible?: boolean;
   rating_reason?: string;
+  from_connection?: boolean;
 }
 
 export type VibeVerdict = "would" | "unsure" | "no";
@@ -231,11 +255,22 @@ export interface SparkCreatedPayload {
   expires_at: string;
 }
 
+export interface ConnectionReadyPayload {
+  connection_id: string;
+  partner: { display_name: string };
+}
+
 export interface RatingUiState {
   status: "idle" | "sending" | "sent" | "error";
   verdict?: VibeVerdict;
   tags: string[];
   alreadyRated?: boolean;
+  message?: string;
+}
+
+export interface KeepUiState {
+  status: "idle" | "sending" | "keeping" | "connected" | "error";
+  matchId?: string;
   message?: string;
 }
 
@@ -254,6 +289,7 @@ export interface ChatMatch {
   startedAt: string;
   partner: PartnerView;
   summary?: string;
+  connection?: boolean;
 }
 
 export interface ChatMessage {
@@ -281,6 +317,7 @@ export interface EndedState {
   partnerName?: string;
   ratingEligible?: boolean;
   ratingReason?: string;
+  fromConnection?: boolean;
 }
 
 export interface ChatError {

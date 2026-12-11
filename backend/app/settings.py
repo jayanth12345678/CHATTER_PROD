@@ -63,6 +63,12 @@ class Settings(BaseSettings):
     vibe_stamp_window_days: int = 180
     spark_ttl_days: int = 7
 
+    # Saved connections. Three is the free-tier promise; no connection can be
+    # created without two private keeps, and ringing requires both people online.
+    connection_limit: int = 3
+    connection_ring_rate_limit: int = 10
+    connection_ring_rate_window_seconds: int = 60
+
     legal_required_slugs: str = "terms,privacy,guidelines"
     legal_seed_version: str = "1.0.0"
 

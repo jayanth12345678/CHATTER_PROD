@@ -51,6 +51,7 @@ class MatchLifecycle:
                     reason=reason,
                     ended_by_session_id=by_session_id,
                     ended_at=match.ended_at,  # type: ignore[arg-type]
+                    from_connection=match.connection_id is not None,
                 ),
             )
         except RedisError:

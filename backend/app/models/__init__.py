@@ -2,7 +2,9 @@
 
 from app.db.base import Base
 from app.models.chat import Block, Match, Message, Report
+from app.models.connections import SavedConnection
 from app.models.enums import (
+    ConnectionStatus,
     EndReason,
     MatchStatus,
     ReportCategory,
@@ -19,6 +21,7 @@ __all__ = [
     "AnonymousSession",
     "Base",
     "Block",
+    "ConnectionStatus",
     "Consent",
     "EndReason",
     "LegalDocument",
@@ -28,6 +31,7 @@ __all__ = [
     "Report",
     "ReportCategory",
     "ReportStatus",
+    "SavedConnection",
     "SessionStatus",
     "Spark",
     "VibeRating",

@@ -1,11 +1,13 @@
 import type {
   Acceptance,
+  ConnectionKeepResult,
   IcebreakerDeck,
   IcebreakerTone,
   LegalBundle,
   LegalDocument,
   MatchPreferences,
   PublicStats,
+  SavedConnection,
   SessionCreateInput,
   SessionMe,
   VibeCatalog,
@@ -141,6 +143,31 @@ export const api = {
 
   logout(): Promise<void> {
     return request<void>("/v1/sessions/me", { method: "DELETE" });
+  },
+
+  connections(): Promise<SavedConnection[]> {
+    return request<SavedConnection[]>("/v1/connections");
+  },
+
+  keepConnection(matchId: string): Promise<ConnectionKeepResult> {
+    return request<ConnectionKeepResult>("/v1/connections/keep", {
+      method: "POST",
+      body: JSON.stringify({ match_id: matchId }),
+    });
+  },
+
+  ringConnection(connectionId: string): Promise<{ match_id: string }> {
+    return request<{ match_id: string }>(
+      `/v1/connections/${encodeURIComponent(connectionId)}/ring`,
+      { method: "POST" },
+    );
+  },
+
+  removeConnection(connectionId: string): Promise<void> {
+    return request<void>(
+      `/v1/connections/${encodeURIComponent(connectionId)}`,
+      { method: "DELETE" },
+    );
   },
 
   stats(): Promise<PublicStats> {

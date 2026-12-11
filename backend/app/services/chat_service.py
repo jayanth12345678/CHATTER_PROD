@@ -19,6 +19,7 @@ from app.realtime.channels import message_event, publish, room_channel
 from app.repositories.matches import MatchRepository
 from app.repositories.sessions import SessionRepository
 from app.schemas import MessagePayload
+from app.services.connection_service import ConnectionService
 from app.services.match_lifecycle import MatchLifecycle
 from app.services.rate_limit import RateLimiter
 from app.settings import get_settings
@@ -78,6 +79,13 @@ class ChatService:
                 body=body,
             )
             await repo.touch(match)
+            if match.connection_id is not None:
+                await ConnectionService(self._redis).record_message(
+                    db,
+                    match.connection_id,
+                    session.id,
+                    at=message.created_at,
+                )
             await db.commit()
             created = True
         except IntegrityError:
@@ -168,6 +176,13 @@ class ChatService:
             await repo.add_block(
                 blocker_session_id=session.id, blocked_session_id=partner.id
             )
+            await ConnectionService(self._redis).sever_between(
+                db, session.id, partner.id
+            )
+        else:
+            await ConnectionService(self._redis).freeze_between(
+                db, session.id, partner.id
+            )
         await self._lifecycle.end(
             db,
             match,
@@ -190,6 +205,7 @@ class ChatService:
         await MatchRepository(db).add_block(
             blocker_session_id=session.id, blocked_session_id=partner.id
         )
+        await ConnectionService(self._redis).sever_between(db, session.id, partner.id)
         await self._lifecycle.end(
             db, match, by_session_id=session.id, reason=EndReason.BLOCKED.value
         )

@@ -154,17 +154,43 @@ export function sparkExpiryLabel(expiresAt: string, now = Date.now()): string {
 export function endedCopy(ended: EndedState): EndedCopy {
   const partner = ended.partnerName ? ended.partnerName : "they";
   if (ended.reason === "reported") {
+    if (ended.by !== "you") {
+      // Reports are private. The person who was reported is never told, and
+      // must not see the reporter's receipt or the frozen-connection detail.
+      return ended.fromConnection
+        ? {
+            title: "That room is closed.",
+            body: "This saved connection has ended. Take a breath, and meet someone new whenever you're ready.",
+            tone: "lost",
+          }
+        : {
+            title: "This chat has ended.",
+            body: "The conversation is closed. Take a breath, and meet someone new whenever you're ready.",
+            tone: "lost",
+          };
+    }
     return {
       title: "Thank you for telling us.",
-      body: "That chat is over and the report is with our safety team. We keep reports private and anonymous.",
+      body:
+        "That chat is over and the report is with our safety team. We keep reports private and anonymous." +
+        (ended.fromConnection ? " This connection has been closed for now." : ""),
       tone: "safe",
     };
   }
   if (ended.reason === "blocked") {
     return {
       title: "Blocked. You're done here.",
-      body: `${partner} won't be matched with you again. You never owe anyone an explanation.`,
+      body:
+        `${partner} won't be matched with you again. You never owe anyone an explanation.` +
+        (ended.fromConnection ? " This connection has been removed." : ""),
       tone: "safe",
+    };
+  }
+  if (ended.fromConnection) {
+    return {
+      title: "That room is closed.",
+      body: `Your connection with ${partner} is still saved. Ring again whenever you're both online, or meet someone new.`,
+      tone: "warm",
     };
   }
   if (ended.reason === "partner_lost") {

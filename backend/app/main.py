@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.routes import (
+    connections,
     health,
     icebreakers,
     legal,
@@ -177,6 +178,7 @@ def create_app() -> FastAPI:
     app.include_router(icebreakers.router)
     app.include_router(legal.router)
     app.include_router(presence.router)
+    app.include_router(connections.router)
     app.include_router(sessions.router)
     app.include_router(vibes.router)
     app.include_router(ws.router)

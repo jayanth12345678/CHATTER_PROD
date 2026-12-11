@@ -67,6 +67,7 @@ def ended_event(
     reason: str,
     ended_by_session_id: uuid.UUID | None,
     ended_at: datetime,
+    from_connection: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     return (
         "chat.ended",
@@ -77,5 +78,6 @@ def ended_event(
             if ended_by_session_id
             else None,
             "ended_at": ended_at,
+            "from_connection": from_connection,
         },
     )

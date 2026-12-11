@@ -237,6 +237,38 @@ class SparkView(BaseModel):
     partner_name: str
     created_at: datetime
     expires_at: datetime
+    # The Spark is the offer. "connecting" here would reveal the other person's
+    # private answer, so a one-sided keep is always reported as "keeping" only
+    # to the person who kept it.
+    connection_state: Literal["open", "keeping", "connected"] = "open"
+    connection_id: UUID | None = None
+
+
+class ConnectionView(BaseModel):
+    """One saved connection as its own participant sees it."""
+
+    id: UUID
+    partner_name: str
+    created_at: datetime
+    streak_days: int
+    streak_today: bool
+    online: bool
+
+
+class ConnectionKeepRequest(BaseModel):
+    """A Spark is identified by the match that produced it."""
+
+    match_id: UUID
+
+
+class ConnectionKeepView(BaseModel):
+    state: Literal["open", "keeping", "connected"]
+    connection_id: UUID | None = None
+    message: str | None = None
+
+
+class ConnectionRingView(BaseModel):
+    match_id: UUID
 
 
 class PartnerView(BaseModel):
@@ -267,6 +299,7 @@ class SessionMe(BaseModel):
     session: SessionView
     active_match: ActiveMatchView | None
     spark: SparkView | None = None
+    connections: list[ConnectionView] = Field(default_factory=list)
 
 
 class PublicStats(BaseModel):

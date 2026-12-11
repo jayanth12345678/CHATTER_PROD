@@ -14,6 +14,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -63,9 +64,11 @@ class AnonymousSession(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     gender: Mapped[str | None] = mapped_column(String(16))
     looking_for: Mapped[str | None] = mapped_column(String(48))
     open_to_fallback: Mapped[bool] = mapped_column(
-        Boolean, default=True, nullable=False
+        Boolean, default=True, server_default=text("true"), nullable=False
     )
-    safe_lane: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    safe_lane: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
 
 
 class SessionInterest(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):

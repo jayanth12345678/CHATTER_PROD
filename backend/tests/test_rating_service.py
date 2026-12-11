@@ -78,6 +78,11 @@ def test_daily_limit_and_duplicate_order():
     assert (result.eligible, result.reason) == (False, "already_rated")
 
 
+def test_connection_rooms_never_ask_would_you_talk_again():
+    result = evaluate(is_connection=True)
+    assert (result.eligible, result.reason) == (False, "connection_chat")
+
+
 def test_error_codes_make_rate_limits_retryable_and_others_final():
     limited = evaluate(daily_ratings=20).as_error()
     assert isinstance(limited, AppError)

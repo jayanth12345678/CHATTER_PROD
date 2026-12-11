@@ -3,6 +3,7 @@ import {
   Ban,
   DoorOpen,
   Flag,
+  Link2,
   MoreHorizontal,
   ShieldCheck,
   Sparkles,
@@ -161,6 +162,14 @@ export function ChatConversation({
               {partnerOnline ? "Online" : "Reconnecting"}
               <b aria-hidden>·</b>
               {formatDuration(elapsed)}
+              {match.connection ? (
+                <>
+                  <b aria-hidden>·</b>
+                  <span className="convo-kept">
+                    <Link2 size={11} aria-hidden /> Kept
+                  </span>
+                </>
+              ) : null}
             </span>
           </div>
         </div>

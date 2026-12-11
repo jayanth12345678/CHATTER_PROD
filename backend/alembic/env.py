@@ -19,6 +19,7 @@ from app.models import (  # noqa: F401  (import registers every table)
     Match,
     Message,
     Report,
+    SavedConnection,
     Spark,
     VibeRating,
     VibeRatingTag,

@@ -4,6 +4,7 @@ import {
   CloudOff,
   DoorOpen,
   HandHeart,
+  Link2,
   ServerCrash,
   ShieldCheck,
   Sparkles,
@@ -16,6 +17,7 @@ import { endedCopy } from "../../lib/chatCopy";
 import { STAMP_OPTIONS, VERDICT_OPTIONS, stampLabel } from "../../lib/stamps";
 import type {
   EndedState,
+  KeepUiState,
   RatingUiState,
   SparkNotice,
   VibeVerdict,
@@ -35,23 +37,44 @@ export function EndedPanel({
   ended,
   rating,
   spark,
+  keep,
   onRate,
+  onKeep,
+  onWithdraw,
   onFindAgain,
+  onBackToLobby,
   onHome,
 }: {
   ended: EndedState;
   rating: RatingUiState;
   spark: SparkNotice | null;
+  keep: KeepUiState;
   onRate: (verdict: VibeVerdict, tags: string[]) => boolean;
+  onKeep: () => void;
+  onWithdraw?: () => void;
   onFindAgain: () => void;
+  onBackToLobby: () => void;
   onHome: () => void;
 }) {
   const copy = endedCopy(ended);
   const Icon = END_ICONS[ended.reason] ?? DoorOpen;
   const reported = ended.reason === "reported";
+  const fromConnection = ended.fromConnection === true;
   const [verdict, setVerdict] = useState<VibeVerdict | null>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [dismissed, setDismissed] = useState(false);
+
+  const sparkKeep: KeepUiState | null =
+    spark && keep.matchId === spark.matchId && keep.status !== "idle" && keep.status !== "error"
+      ? keep
+      : null;
+  const connectionState =
+    sparkKeep?.status === "connected"
+      ? "connected"
+      : sparkKeep?.status === "keeping"
+        ? "keeping"
+        : spark?.connectionState ?? "open";
+  const keeping = keep.status === "sending" && keep.matchId === spark?.matchId;
 
   const showRatingForm =
     ended.ratingEligible === true &&
@@ -87,7 +110,7 @@ export function EndedPanel({
         </div>
       ) : null}
 
-      {reported ? (
+      {reported && ended.by === "you" ? (
         <div className="ended-receipt">
           <ShieldCheck size={15} aria-hidden />
           Report received privately. A human can review it.
@@ -110,19 +133,75 @@ export function EndedPanel({
               ) : (
                 "You both would talk again."
               )}{" "}
-              Only the two of you see it. Reconnecting isn't open yet, so
-              there's nothing to manage — it fades after seven days.
+              Only the two of you see it. Keep the connection to ring each other
+              for a private room, any time you're both around.
             </p>
+
+            {connectionState === "connected" ? (
+              <div className="spark-keep is-done">
+                <span>
+                  <Check size={14} aria-hidden />
+                  Connection saved.
+                </span>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={onBackToLobby}
+                >
+                  See connections
+                </button>
+              </div>
+            ) : connectionState === "keeping" ? (
+              <div className="spark-keep is-waiting">
+                <Link2 size={14} aria-hidden />
+                <span>
+                  Kept privately. If they keep it too, it becomes a connection.
+                </span>
+                {onWithdraw ? (
+                  <button type="button" className="text-button" onClick={onWithdraw}>
+                    Withdraw
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <div className="spark-keep">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={onKeep}
+                  disabled={keeping}
+                >
+                  <Link2 size={14} aria-hidden />
+                  {keeping ? "Keeping…" : "Keep connection"}
+                </button>
+                {keep.status === "error" && keep.matchId === spark.matchId ? (
+                  <p className="spark-keep-error" role="alert">
+                    {keep.message}
+                  </p>
+                ) : null}
+              </div>
+            )}
           </div>
         </div>
       ) : null}
 
       <div className="ended-actions">
-        <button type="button" className="btn btn-primary" onClick={onFindAgain}>
-          <Users size={16} aria-hidden />
-          Meet someone new
-          <Sparkles size={14} aria-hidden />
-        </button>
+        {fromConnection ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={onBackToLobby}
+          >
+            <DoorOpen size={16} aria-hidden />
+            Back to lobby
+          </button>
+        ) : (
+          <button type="button" className="btn btn-primary" onClick={onFindAgain}>
+            <Users size={16} aria-hidden />
+            Meet someone new
+            <Sparkles size={14} aria-hidden />
+          </button>
+        )}
         <button type="button" className="btn btn-ghost" onClick={onHome}>
           Done for now
         </button>

@@ -102,11 +102,7 @@ class MatchSnapshot:
             "match_id": self.match.id,
             "started_at": self.match.started_at,
             "partner": self.partner_payload(),
-            "context": (
-                {"summary": self.match.match_summary}
-                if self.match.match_summary
-                else None
-            ),
+            "context": self.context_payload(),
             "messages": [
                 {
                     "message_id": message.seq,
@@ -123,6 +119,17 @@ class MatchSnapshot:
                 for message in self.messages
             ],
         }
+
+    def context_payload(self) -> dict | None:
+        """One human sentence plus the optional connection marker."""
+        if not self.match.match_summary and self.match.connection_id is None:
+            return None
+        context: dict = {}
+        if self.match.match_summary:
+            context["summary"] = self.match.match_summary
+        if self.match.connection_id is not None:
+            context["connection"] = True
+        return context
 
 
 class MatchmakingService:
@@ -441,7 +448,12 @@ class MatchmakingService:
         return match
 
     async def _register_match(
-        self, match: Match, initiator: AnonymousSession, partner: AnonymousSession
+        self,
+        match: Match,
+        initiator: AnonymousSession,
+        partner: AnonymousSession,
+        *,
+        notify_session_ids: tuple[uuid.UUID, ...] | None = None,
     ) -> None:
         pipe = self._redis.pipeline()
         pipe.set(
@@ -451,15 +463,116 @@ class MatchmakingService:
         pipe.zrem(QUEUE_KEY, str(initiator.id), str(partner.id))
         await pipe.execute()
 
-        await publish(
-            self._redis,
-            user_channel(partner.id),
-            "match.found",
-            {
-                "match_id": match.id,
-                "started_at": match.started_at,
+        # Queue matching notifies only the partner because the initiator receives
+        # the snapshot directly. A connection room is opened over HTTP, so both
+        # sockets need the pointer.
+        for session_id in notify_session_ids or (partner.id,):
+            await publish(
+                self._redis,
+                user_channel(session_id),
+                "match.found",
+                {
+                    "match_id": match.id,
+                    "started_at": match.started_at,
+                },
+            )
+
+    async def create_connection_match(
+        self,
+        db: AsyncSession,
+        initiator: AnonymousSession,
+        partner: AnonymousSession,
+        *,
+        connection_id: uuid.UUID,
+    ) -> Match:
+        """Open a private room for two saved connections, without the queue.
+
+        The same per-session advisory locks as queue matching make "no active
+        chat" and creation atomic. Both people must still be online: a room with
+        nobody in it would just time out. Connection rooms are normal matches for
+        safety, reporting and retention; only the streak lives on the connection.
+        """
+        repo = MatchRepository(db)
+        for session_id in sorted([str(initiator.id), str(partner.id)]):
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtext(:sid))"),
+                {"sid": session_id},
+            )
+
+        if await repo.get_active_for(initiator.id) is not None:
+            await db.rollback()
+            raise AppError(
+                "ALREADY_MATCHED",
+                "You are already in a chat.",
+                status_code=409,
+            )
+        if await repo.get_active_for(partner.id) is not None:
+            await db.rollback()
+            raise AppError(
+                "PARTNER_BUSY",
+                "They're in another chat right now. Try again soon.",
+                status_code=409,
+                retryable=True,
+            )
+        if await repo.blocked_between(initiator.id, partner.id):
+            await db.rollback()
+            raise AppError(
+                "CONNECTION_UNAVAILABLE",
+                "That connection is no longer available.",
+                status_code=409,
+            )
+
+        try:
+            initiator_online = await self._presence.is_online(initiator.id)
+            partner_online = await self._presence.is_online(partner.id)
+        except RedisError:
+            initiator_online = partner_online = False
+        if not initiator_online:
+            await db.rollback()
+            raise AppError(
+                "SOCKET_REQUIRED",
+                "Reconnect before saying hi.",
+                status_code=409,
+                retryable=True,
+            )
+        if not partner_online:
+            await db.rollback()
+            raise AppError(
+                "PARTNER_AWAY",
+                "They're away right now. Try again when they're around.",
+                status_code=409,
+                retryable=True,
+            )
+
+        match = await repo.create(
+            initiator.id,
+            partner.id,
+            connection_id=connection_id,
+            match_summary="A connection you both chose to keep.",
+        )
+        await db.commit()
+
+        try:
+            await self._register_match(
+                match,
+                initiator,
+                partner,
+                notify_session_ids=(initiator.id, partner.id),
+            )
+        except RedisError:
+            logger.exception("connection match created but Redis registration failed")
+            await self._lifecycle.end(db, match, by_session_id=None, reason="timeout")
+            raise service_unavailable("Matching is briefly unavailable.") from None
+
+        logger.info(
+            "connection chat opened",
+            extra={
+                "match_id": str(match.id),
+                "connection_id": str(connection_id),
+                "session_id": str(initiator.id),
             },
         )
+        return match
 
     async def _match_pointer(self, session_id: uuid.UUID) -> uuid.UUID | None:
         raw = await self._redis.get(self._presence.match_key(session_id))

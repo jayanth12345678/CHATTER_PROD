@@ -14,6 +14,21 @@ class MatchStatus(StrEnum):
     ENDED = "ended"
 
 
+class ConnectionStatus(StrEnum):
+    """A Spark becomes a connection only after both people keep it.
+
+    Pending rows are one-sided consent and are never shown to the other person.
+    Frozen rows are kept for moderation context after a report. Removed rows are
+    private tombstones: the pair cannot re-open the same Spark, and the other
+    person is never told why.
+    """
+
+    PENDING = "pending"
+    ACTIVE = "active"
+    FROZEN = "frozen"
+    REMOVED = "removed"
+
+
 class EndReason(StrEnum):
     LEFT = "left"
     PARTNER_LOST = "partner_lost"

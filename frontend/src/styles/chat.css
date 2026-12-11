@@ -2106,6 +2106,240 @@
   font-size: 7px;
 }
 
+.keep-inline {
+  flex: none;
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink);
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.keep-inline:hover:not(:disabled) {
+  background: var(--mint);
+  transform: translateY(-1px);
+}
+
+.keep-inline:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.keep-inline-note {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px 10px;
+  padding-left: 21px;
+  font-size: 9px;
+  line-height: 1.5;
+  color: var(--ink-mute);
+}
+
+.keep-withdraw {
+  flex: none;
+  font-size: 8.5px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.keep-withdraw:disabled {
+  opacity: 0.55;
+}
+
+.connections-shelf {
+  margin-top: 16px;
+  padding-top: 13px;
+  border-top: 1px dashed var(--line);
+}
+
+.connections-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.connections-head .mono {
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.connections-head b {
+  display: inline-grid;
+  place-items: center;
+  min-width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--mint);
+  font-size: 7.5px;
+  color: var(--ink);
+}
+
+.connection-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connection-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+
+.connection-presence {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+
+.connection-presence.is-online {
+  background: var(--success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 18%, transparent);
+}
+
+.connection-who {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.connection-who strong {
+  overflow: hidden;
+  font-size: 10.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connection-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  color: var(--ink-mute);
+}
+
+.connection-ring {
+  flex: none;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 9px;
+}
+
+.connection-ring:disabled {
+  opacity: 0.55;
+}
+
+.connection-remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  color: var(--ink-mute);
+}
+
+.connection-remove:hover {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+}
+
+.connections-note {
+  margin: 7px 2px 0;
+  font-size: 8.2px;
+  line-height: 1.5;
+  color: var(--ink-mute);
+}
+
+/* Connection offer and saved links --------------------------------------- */
+
+.spark-keep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.spark-keep.is-waiting,
+.spark-keep.is-done {
+  align-items: flex-start;
+  padding: 7px 9px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.spark-keep.is-waiting svg,
+.spark-keep.is-done svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent-deep);
+}
+
+.spark-keep.is-done > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--success);
+}
+
+.spark-keep .text-button {
+  font-size: 9px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.spark-keep-error {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.5;
+  color: var(--danger);
+}
+
+.convo-kept {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent-deep);
+}
+
 /* Report dialog ------------------------------------------------------------ */
 
 .report-form {

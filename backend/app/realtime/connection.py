@@ -201,6 +201,7 @@ class SessionConnection:
                 "reason": payload.get("reason"),
                 "by": "system" if not ended_by else "stranger",
                 "ended_at": payload.get("ended_at"),
+                "from_connection": bool(payload.get("from_connection")),
             }
             frame.update(await self._rating_fields(payload.get("match_id")))
             await self.send_event("chat.ended", frame)
@@ -211,6 +212,11 @@ class SessionConnection:
         if event == "spark.created":
             # A mutual yes is the only reveal. A one-sided yes never publishes.
             await self.send_event("spark.created", payload)
+            return
+
+        if event == "connection.ready":
+            # Both people kept the Spark. The lobby can now show the link.
+            await self.send_event("connection.ready", payload)
             return
 
         if event == "presence.update":
@@ -254,6 +260,9 @@ class SessionConnection:
                 },
             )
             await self.send_event("match.resumed", snapshot.payload())
+        elif snapshot.match.connection_id is not None:
+            # A saved connection opens a private room directly, without the queue.
+            await self.send_event("connection.matched", snapshot.payload())
         else:
             await self.send_event("queue.matched", snapshot.payload())
 

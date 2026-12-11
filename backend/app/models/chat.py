@@ -60,6 +60,11 @@ class Match(UUIDPrimaryKeyMixin, Base):
     session_b_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
     )
+    # Set only for a room opened from a saved connection. The match keeps its
+    # normal lifecycle and retention; the connection row owns the streak.
+    connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("saved_connections.id", ondelete="SET NULL"), index=True
+    )
     status: Mapped[MatchStatus] = mapped_column(
         _match_status_enum(), default=MatchStatus.ACTIVE, nullable=False
     )

@@ -4,11 +4,13 @@ import type {
   ChatError,
   ChatMatch,
   ChatMessage,
+  ConnectionReadyPayload,
   ConnectionState,
   EndedPayload,
   EndedState,
   Envelope,
   ErrorPayload,
+  KeepUiState,
   MatchContext,
   MatchPayload,
   PartnerView,
@@ -21,6 +23,7 @@ import type {
   SparkNotice,
   VibeVerdict,
 } from "../lib/types";
+import { api, messageFor } from "../lib/api";
 
 const PING_INTERVAL_MS = 20_000;
 const TYPING_THROTTLE_MS = 2_000;
@@ -75,6 +78,7 @@ function toMatch(payload: MatchPayload): ChatMatch {
     startedAt: payload.started_at,
     partner: payload.partner,
     summary: payload.context?.summary ?? undefined,
+    connection: payload.context?.connection === true,
   };
 }
 
@@ -95,6 +99,9 @@ export function useChatSocket({
   const [ended, setEnded] = useState<EndedState | null>(null);
   const [rating, setRating] = useState<RatingUiState>({ status: "idle", tags: [] });
   const [spark, setSpark] = useState<SparkNotice | null>(null);
+  const [keepUi, setKeepUi] = useState<KeepUiState>({ status: "idle" });
+  const [connectionReady, setConnectionReady] =
+    useState<ConnectionReadyPayload | null>(null);
   const [presence, setPresence] = useState<PartnerPresence | null>(null);
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [error, setError] = useState<ChatError | null>(null);
@@ -192,6 +199,7 @@ export function useChatSocket({
     setEnded(null);
     setRating({ status: "idle", tags: [] });
     setSpark(null);
+    setKeepUi({ status: "idle" });
     setError(null);
     setPresence({ online: payload.partner.online });
     setPartnerTyping(false);
@@ -234,6 +242,7 @@ export function useChatSocket({
             startedAt: payload.active_match.started_at,
             partner: payload.active_match.partner,
             summary: payload.active_match.context?.summary ?? undefined,
+            connection: payload.active_match.context?.connection === true,
           };
           matchRef.current = next;
           setMatch(next);
@@ -251,7 +260,11 @@ export function useChatSocket({
         return;
       }
 
-      if (frame.type === "match.resumed" || frame.type === "queue.matched") {
+      if (
+        frame.type === "match.resumed" ||
+        frame.type === "queue.matched" ||
+        frame.type === "connection.matched"
+      ) {
         clearTypingTimers();
         applyMatch(frame.payload as unknown as MatchPayload);
         return;
@@ -354,6 +367,7 @@ export function useChatSocket({
           partnerName,
           ratingEligible: payload.rating_eligible === true,
           ratingReason: payload.rating_reason,
+          fromConnection: payload.from_connection === true,
         });
         return;
       }
@@ -371,6 +385,7 @@ export function useChatSocket({
             matchId: payload.spark.match_id,
             partnerName: payload.spark.partner_name ?? undefined,
             expiresAt: payload.spark.expires_at,
+            connectionState: "open",
           });
         }
         return;
@@ -382,7 +397,34 @@ export function useChatSocket({
           matchId: payload.match_id,
           partnerName: payload.partner?.display_name,
           expiresAt: payload.expires_at,
+          connectionState: "open",
         });
+        return;
+      }
+
+      if (frame.type === "connection.ready") {
+        const payload = frame.payload as unknown as ConnectionReadyPayload;
+        setConnectionReady(payload);
+        setSpark((current) => {
+          if (!current) return current;
+          if (
+            current.partnerName &&
+            payload.partner?.display_name &&
+            current.partnerName !== payload.partner.display_name
+          ) {
+            return current;
+          }
+          return {
+            ...current,
+            connectionState: "connected",
+            connectionId: payload.connection_id,
+          };
+        });
+        setKeepUi((current) =>
+          current.status === "idle"
+            ? current
+            : { ...current, status: "connected" },
+        );
         return;
       }
 
@@ -542,6 +584,7 @@ export function useChatSocket({
       setEnded(null);
       setRating({ status: "idle", tags: [] });
       setSpark(null);
+      setKeepUi({ status: "idle" });
       setPresence(null);
       setPartnerTyping(false);
       setError(null);
@@ -616,6 +659,7 @@ export function useChatSocket({
     setError(null);
     setEnded(null);
     setRating({ status: "idle", tags: [] });
+    setKeepUi({ status: "idle" });
     setMessages([]);
     setMatch(null);
     matchRef.current = null;
@@ -733,6 +777,54 @@ export function useChatSocket({
     [ended?.matchId, sendFrame],
   );
 
+  const keepSpark = useCallback(async (matchId: string) => {
+    setKeepUi({ status: "sending", matchId });
+    try {
+      const result = await api.keepConnection(matchId);
+      if (result.state === "open") {
+        setKeepUi({
+          status: "error",
+          matchId,
+          message: result.message ?? "This Spark can't be kept right now.",
+        });
+        return result;
+      }
+      const status = result.state === "connected" ? "connected" : "keeping";
+      setKeepUi({ status, matchId });
+      setSpark((current) => {
+        if (!current || current.matchId !== matchId) return current;
+        return {
+          ...current,
+          connectionState: result.state,
+          connectionId: result.connection_id ?? current.connectionId,
+        };
+      });
+      return result;
+    } catch (error) {
+      setKeepUi({ status: "error", matchId, message: messageFor(error) });
+      return null;
+    }
+  }, []);
+
+  const resetSparkKeep = useCallback((matchId: string) => {
+    // Withdrawing a private keep returns the Spark to "open" without removing
+    // the Spark itself. The other person is never told either way.
+    setSpark((current) => {
+      if (!current || current.matchId !== matchId) return current;
+      return { ...current, connectionState: "open", connectionId: null };
+    });
+    setKeepUi((current) =>
+      current.matchId === matchId ? { status: "idle" } : current,
+    );
+  }, []);
+
+  const dismissEnded = useCallback(() => {
+    setEnded(null);
+    setSpark(null);
+    setRating({ status: "idle", tags: [] });
+    setKeepUi({ status: "idle" });
+  }, []);
+
   const reconnectNow = useCallback(() => {
     attempts.current = 0;
     closedByUs.current = false;
@@ -754,6 +846,8 @@ export function useChatSocket({
     ended,
     rating,
     spark,
+    keepUi,
+    connectionReady,
     presence,
     partnerTyping,
     error,
@@ -767,6 +861,9 @@ export function useChatSocket({
     report,
     blockPartner,
     rateChat,
+    keepSpark,
+    resetSparkKeep,
+    dismissEnded,
     reconnectNow,
     clearError,
   };

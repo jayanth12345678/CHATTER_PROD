@@ -49,6 +49,7 @@ REASON_MESSAGES: dict[str, str] = {
     "blocked": "Notes are off after a block.",
     "new_session": "Chat a little more before leaving notes.",
     "daily_limit": "You've sent a lot of notes today. Try again tomorrow.",
+    "connection_chat": "You're already connected — no note is needed here.",
 }
 
 
@@ -104,10 +105,16 @@ def evaluate_eligibility(
     min_session_age_seconds: int,
     min_completed_matches: int,
     daily_limit: int,
+    is_connection: bool = False,
 ) -> RatingEligibility:
     """Pure eligibility gate. Order is part of the UX and the tests."""
     if already_rated:
         return RatingEligibility(False, "already_rated")
+
+    if is_connection:
+        # The Spark offer has already been answered by keeping the connection.
+        # Asking "would you talk again" here would be noise, not a signal.
+        return RatingEligibility(False, "connection_chat")
 
     status_value = (
         match_status.value if isinstance(match_status, MatchStatus) else match_status
@@ -263,6 +270,7 @@ class RatingService:
             min_session_age_seconds=self._settings.vibe_rating_min_session_age_seconds,
             min_completed_matches=self._settings.vibe_rating_min_completed_matches,
             daily_limit=self._settings.vibe_rating_daily_limit,
+            is_connection=match.connection_id is not None,
         )
 
     async def rate(

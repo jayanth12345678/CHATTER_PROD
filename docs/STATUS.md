@@ -24,7 +24,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Match preferences + Safe Lane | ✅ v1 | mutual gender filter, opt-in fallback, report/block-aware Safe Lane priority |
 | Positive stamps + Spark | ✅ v1 | private would-again note, 2 curated stamps, mutual-only Spark with 7-day expiry |
 | Retention | ✅ | no inbox; `scripts/retention.py` purges ended matches/messages after 30 days, reports after 180; Spark 7 days |
-| Saved connections + streaks | ⬜ | design in blueprint 04 |
+| Saved connections + streaks | ✅ v1 | private mutual keep, 3-link cap, online ring, UTC shared streak, report freeze/block sever |
 | Games | ⬜ | Connect 4 first |
 | Echoes wall | ⬜ | text + human review first |
 | Photos / voice / video | ⬜ | deferred; needs moderation + cost tier |
@@ -32,6 +32,48 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Saved connections + shared streak
+
+**Problem:** a mutual Spark said “you both would talk again” but there was no safe
+next step. Reconnecting was deliberately closed, so the reveal was a dead end.
+
+**What shipped:**
+
+- A Spark is now an offer. Each person can keep it privately; the other person is not
+  told until both keep it. Pending keeps count toward the caller's 3-connection limit
+  and can be withdrawn silently, returning the Spark to open until it fades.
+- `saved_connections` stores the pair in UUID order, the two private keep timestamps,
+  activation/freeze/expiry, and the shared streak. Migration
+  `20261211_e7b2c4d6f8a1_saved_connections.py`; `matches.connection_id` marks rooms
+  opened from a connection.
+- Two keeps activate one connection and publish `connection.ready` to both user
+  channels. Ringing (`POST /v1/connections/{id}/ring`) requires both people online and
+  free, opens a normal private room, and sends `connection.matched` with
+  `context.connection: true`. A busy partner is never pulled out of a chat.
+- Connection rooms are normal matches for safety and retention, but the post-chat
+  rating is suppressed (`rating_reason: connection_chat`) because keeping already
+  answered the Spark.
+- The shared streak counts a UTC day only when both people sent at least one message
+  in a connection room. A missed day resets it; it never affects matching or access.
+- Safety: a report freezes the connection, a block deletes it, and removing an active
+  connection is silent and final for that pair. The reported partner now sees neutral
+  ending copy and never the reporter's receipt. Report/block stay one tap away.
+- Frontend: a compact connections shelf in the lobby with presence, streak, Ring /
+  Away, and silent remove; a keep action in the Spark reveal and lobby shelf; a
+  withdraw confirm; connection-chat closing copy; quiet 30-second presence refresh
+  while the lobby shows connections. The active chat is still one header, one options
+  menu, one composer.
+- Connections are session-bound. The UI states that signing out removes them. No
+  offline inbox, no push, no new dependency, and no paid service.
+- Env knobs: `CONNECTION_LIMIT` (3), `CONNECTION_RING_RATE_LIMIT` (10),
+  `CONNECTION_RING_RATE_WINDOW_SECONDS` (60).
+
+**Verified (2026-12-11):** `ruff check app tests` clean; **70 backend tests passed**
+against real Postgres `5434` + Redis `6380`; `npm run build` passes. `docs/PROTOCOL.md`
+documents the keep/ring/streak contract and the new events.
 
 ---
 
@@ -308,12 +350,9 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 ## Next (in order)
 
-1. Connections + shared streak. The stranger-only flow review is complete:
-   quick entry, resilient matching wait, first-minute polish, exit-first ending,
-   and honest Spark copy.
-2. Games (Connect 4, This or That, Would You Rather).
-3. Echoes wall (text, human review).
-4. Theme Studio + PWA/push.
+1. Games (Connect 4, This or That, Would You Rather).
+2. Echoes wall (text, human review).
+3. Theme Studio + PWA/push.
 
 ---
 
@@ -321,6 +360,7 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 - 18+ only, always.
 - Mutual consent for preferences, flirty content, photos, connections.
+- A pending keep is private and withdrawable; a connection needs two keeps.
 - No fake users/bots, no public star ratings, no exact location, no ads in chat.
 - Cheap tier first; heavy features wait for revenue.
 - Never claim a feature is verified when the test could not run.
