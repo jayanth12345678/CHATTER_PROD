@@ -7,6 +7,7 @@ import {
   Ticket,
   Users,
 } from "lucide-react";
+import { sparkExpiryLabel } from "../../lib/chatCopy";
 import type { SparkNotice, StampView } from "../../lib/types";
 import { StatsRow } from "../StatsRow";
 import { useStats } from "../../hooks/useStats";
@@ -88,10 +89,12 @@ export function Lobby({
           <div className="vibe-shelf vibe-shelf-spark" role="status">
             <Sparkles size={13} aria-hidden />
             <span>
-              A Spark with{" "}
-              <strong>{spark.partnerName ?? "your last match"}</strong>
+              A Spark with <strong>{spark.partnerName ?? "your last match"}</strong>.
+              You both said yes.
             </span>
-            <span className="mono">7 days</span>
+            <span className="mono">
+              Private · {sparkExpiryLabel(spark.expiresAt)}
+            </span>
           </div>
         ) : null}
       </div>

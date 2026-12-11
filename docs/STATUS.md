@@ -35,6 +35,25 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 
 ---
 
+## Done this session — Spark clarity
+
+**Problem:** a mutual Spark revealed “you both said yes” but gave no next step,
+and the lobby shelf could read like a pending connection. Reconnecting does not
+exist yet, so the UI must not imply it.
+
+**What shipped:**
+
+- The reveal now says only the two people see it, reconnecting is not open yet,
+  there is nothing to manage, and it fades after seven days. The existing action
+  buttons still offer “Meet someone new” or “Done for now.”
+- The lobby shelf says “you both said yes” and shows the real time left
+  (“Private · fades in 6 days”) instead of a static “7 days.”
+- No backend, schema, WebSocket, or rating-semantics changes.
+- Verified: `npm run build` passes. `ruff check app tests` remains clean; the
+  latest full backend suite is **59 passed**.
+
+---
+
 ## Done this session — Queue refresh resilience
 
 **Problem:** refreshing the page while searching dropped the browser back to the
@@ -289,11 +308,12 @@ backend suite passes (13 tests)** against real Postgres and Redis, including the
 
 ## Next (in order)
 
-1. Stranger-only flow review: entry, matching wait, first minute, ending.
-2. Connections + shared streak (only after the flow is approved).
-3. Games (Connect 4, This or That, Would You Rather).
-4. Echoes wall (text, human review).
-5. Theme Studio + PWA/push.
+1. Connections + shared streak. The stranger-only flow review is complete:
+   quick entry, resilient matching wait, first-minute polish, exit-first ending,
+   and honest Spark copy.
+2. Games (Connect 4, This or That, Would You Rather).
+3. Echoes wall (text, human review).
+4. Theme Studio + PWA/push.
 
 ---
 

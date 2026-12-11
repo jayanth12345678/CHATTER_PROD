@@ -143,6 +143,14 @@ export interface EndedCopy {
   tone: "warm" | "safe" | "lost";
 }
 
+export function sparkExpiryLabel(expiresAt: string, now = Date.now()): string {
+  const remaining = new Date(expiresAt).getTime() - now;
+  if (!Number.isFinite(remaining)) return "fades soon";
+  if (remaining <= 0) return "expired";
+  const days = Math.ceil(remaining / 86_400_000);
+  return days <= 1 ? "fades today" : `fades in ${days} days`;
+}
+
 export function endedCopy(ended: EndedState): EndedCopy {
   const partner = ended.partnerName ? ended.partnerName : "they";
   if (ended.reason === "reported") {

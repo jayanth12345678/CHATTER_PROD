@@ -110,7 +110,8 @@ export function EndedPanel({
               ) : (
                 "You both would talk again."
               )}{" "}
-              It stays private, and it fades after seven days.
+              Only the two of you see it. Reconnecting isn't open yet, so
+              there's nothing to manage — it fades after seven days.
             </p>
           </div>
         </div>
