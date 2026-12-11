@@ -116,6 +116,17 @@ export function EndedPanel({
         </div>
       ) : null}
 
+      <div className="ended-actions">
+        <button type="button" className="btn btn-primary" onClick={onFindAgain}>
+          <Users size={16} aria-hidden />
+          Meet someone new
+          <Sparkles size={14} aria-hidden />
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onHome}>
+          Done for now
+        </button>
+      </div>
+
       {showRatingForm ? (
         <form
           className="rating-card"
@@ -125,14 +136,29 @@ export function EndedPanel({
             if (verdict) onRate(verdict, tags);
           }}
         >
-          <span className="eyebrow">Optional · private</span>
-          <h2 id="rating-title">Would you talk again?</h2>
-          <p>
-            Your answer and stamps stay private. They only learn about a Spark if
-            you both said yes.
+          <div className="rating-head">
+            <div>
+              <span className="eyebrow">Optional · private</span>
+              <h2 id="rating-title">Would you talk again?</h2>
+            </div>
+            <button
+              type="button"
+              className="text-button rating-dismiss"
+              onClick={() => setDismissed(true)}
+            >
+              Not now
+            </button>
+          </div>
+
+          <p className="rating-privacy">
+            Private. They only find out if you both said yes.
           </p>
 
-          <div className="rating-verdicts" role="group" aria-label="Would you talk again?">
+          <div
+            className="rating-verdicts"
+            role="group"
+            aria-label="Would you talk again?"
+          >
             {VERDICT_OPTIONS.map((option) => (
               <button
                 key={option.value}
@@ -148,49 +174,46 @@ export function EndedPanel({
             ))}
           </div>
 
-          <div className="rating-tags">
-            <span className="mono">Positive stamps · up to 2</span>
-            <div className="rating-tag-list">
-              {STAMP_OPTIONS.map((option) => {
-                const selected = tags.includes(option.value);
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    className={`rating-tag${selected ? " is-selected" : ""}`}
-                    aria-pressed={selected}
-                    disabled={!selected && tags.length >= 2}
-                    onClick={() => toggleTag(option.value)}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
+          {verdict ? (
+            <div className="rating-detail">
+              <div className="rating-tags">
+                <span className="mono">Positive stamps · up to 2</span>
+                <div className="rating-tag-list">
+                  {STAMP_OPTIONS.map((option) => {
+                    const selected = tags.includes(option.value);
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className={`rating-tag${selected ? " is-selected" : ""}`}
+                        aria-pressed={selected}
+                        disabled={!selected && tags.length >= 2}
+                        onClick={() => toggleTag(option.value)}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {rating.status === "error" && rating.message ? (
+                <p className="rating-error" role="alert">
+                  {rating.message}
+                </p>
+              ) : null}
+
+              <div className="rating-actions">
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={rating.status === "sending"}
+                >
+                  {rating.status === "sending" ? "Sending…" : "Send privately"}
+                </button>
+              </div>
             </div>
-          </div>
-
-          {rating.status === "error" && rating.message ? (
-            <p className="rating-error" role="alert">
-              {rating.message}
-            </p>
           ) : null}
-
-          <div className="rating-actions">
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={!verdict || rating.status === "sending"}
-            >
-              {rating.status === "sending" ? "Sending…" : "Send privately"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => setDismissed(true)}
-            >
-              Not now
-            </button>
-          </div>
         </form>
       ) : null}
 
@@ -216,17 +239,6 @@ export function EndedPanel({
           </div>
         </div>
       ) : null}
-
-      <div className="ended-actions">
-        <button type="button" className="btn btn-primary" onClick={onFindAgain}>
-          <Users size={16} aria-hidden />
-          Meet someone new
-          <Sparkles size={14} aria-hidden />
-        </button>
-        <button type="button" className="btn btn-ghost" onClick={onHome}>
-          Done for now
-        </button>
-      </div>
 
       <div className="ended-links">
         <span>Endings are normal here.</span>

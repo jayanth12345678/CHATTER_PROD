@@ -35,6 +35,25 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 
 ---
 
+## Done this session — End-of-chat flow
+
+**Problem:** the optional rating card sat between the user and the next actions.
+Leaving should be immediate; the private note should be available without
+becoming the exit.
+
+**What shipped:**
+
+- “Meet someone new” and “Done for now” now appear directly under the ending copy
+  (and any Spark reveal), before the optional rating.
+- The rating is compact: the verdict choices are visible first; stamps and “Send
+  privately” appear only after a verdict is chosen. “Not now” dismisses it.
+- No rating semantics changed: private note, mutual-only Spark, no rejection
+  notification, no backend, schema, or WebSocket changes.
+- Verified: `npm run build` passes; `ruff check app tests` clean; **57 backend
+  tests passed** against real Postgres + Redis.
+
+---
+
 ## Done this session — Quick-start entry + stranger-only clarity
 
 **Problem:** the first-time path had four steps and a wall of copy. The product is
