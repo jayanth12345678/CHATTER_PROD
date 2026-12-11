@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.security import validate_display_name
 from app.models.enums import ReportCategory
 
+IcebreakerTone = Literal["cozy", "playful", "deep"]
+
 
 class LegalHighlight(BaseModel):
     icon: str = Field(min_length=1, max_length=32)
@@ -125,6 +127,18 @@ class PublicStats(BaseModel):
     online_count: int
     queued_count: int
     matches_today: int
+    server_time: datetime
+
+
+class IcebreakerPrompt(BaseModel):
+    id: str
+    tone: IcebreakerTone
+    text: str
+
+
+class IcebreakerDeck(BaseModel):
+    tone: IcebreakerTone
+    prompts: list[IcebreakerPrompt]
     server_time: datetime
 
 

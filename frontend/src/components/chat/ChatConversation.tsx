@@ -1,10 +1,10 @@
 import {
   ArrowUp,
   Ban,
-  Clock3,
   DoorOpen,
   Flag,
   MoreHorizontal,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import {
@@ -14,11 +14,11 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { formatDuration, formatTime } from "../../lib/format";
-import { STARTER_PROMPTS } from "../../lib/chatCopy";
+import { formatDuration } from "../../lib/format";
 import type { ChatMatch, ChatMessage } from "../../lib/types";
 import { useElapsedSeconds } from "../../hooks/useElapsedSeconds";
 import { Avatar } from "../Avatar";
+import { IcebreakerDeck } from "./IcebreakerDeck";
 import { PresenceNotice } from "./PresenceNotice";
 
 const MAX_MESSAGE = 800;
@@ -36,6 +36,7 @@ export function ChatConversation({
   onEnd,
   onReport,
   onBlock,
+  onOpenSafety,
 }: {
   match: ChatMatch;
   messages: ChatMessage[];
@@ -49,9 +50,11 @@ export function ChatConversation({
   onEnd: () => void;
   onReport: () => void;
   onBlock: () => void;
+  onOpenSafety: () => void;
 }) {
   const [draft, setDraft] = useState(initialDraft ?? "");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [deckOpen, setDeckOpen] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -132,10 +135,7 @@ export function ChatConversation({
             status={partnerOnline ? "online" : "waiting"}
           />
           <div className="convo-id">
-            <div className="convo-name-row">
-              <h2>{match.partner.display_name}</h2>
-              <span className="tag">Stranger</span>
-            </div>
+            <h2>{match.partner.display_name}</h2>
             <span className="convo-sub">
               <i
                 className={`presence-dot ${
@@ -143,20 +143,27 @@ export function ChatConversation({
                 }`}
                 aria-hidden
               />
-              {partnerOnline ? "Online" : "Connection dropped"}
+              {partnerOnline ? "Online" : "Reconnecting"}
               <b aria-hidden>·</b>
-              <Clock3 size={11} aria-hidden />
               {formatDuration(elapsed)}
             </span>
           </div>
         </div>
 
         <div className="convo-actions">
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon btn-sm"
+            aria-label="Open safety panel"
+            onClick={onOpenSafety}
+          >
+            <ShieldCheck size={17} aria-hidden />
+          </button>
           <div className="chat-menu-wrap" ref={menuRef}>
             <button
               type="button"
               className="btn btn-ghost btn-icon btn-sm"
-              aria-label="Safety options"
+              aria-label="Chat options"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((current) => !current)}
@@ -202,14 +209,6 @@ export function ChatConversation({
               </div>
             ) : null}
           </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm chat-end-button"
-            onClick={onEnd}
-          >
-            <DoorOpen size={15} aria-hidden />
-            <span>End chat</span>
-          </button>
         </div>
       </header>
 
@@ -229,29 +228,15 @@ export function ChatConversation({
       >
         {messages.length === 0 ? (
           <div className="conversation-intro">
-            <div className="intro-badge" aria-hidden>
-              <Sparkles size={18} />
-            </div>
-            <h2>You're talking to {match.partner.display_name}.</h2>
-            <p>
-              Anonymous to each other. Kind to each other. Either of you can
-              leave whenever you like.
-            </p>
-            <div className="starter-prompts">
-              <span className="mono">If you need a first line</span>
-              <div>
-                {STARTER_PROMPTS.map((prompt) => (
-                  <button
-                    type="button"
-                    key={prompt}
-                    className="starter-prompt"
-                    onClick={() => usePrompt(prompt)}
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <p>Say hi to {match.partner.display_name}.</p>
+            <button
+              type="button"
+              className="intro-deck"
+              onClick={() => setDeckOpen(true)}
+            >
+              <Sparkles size={13} aria-hidden />
+              Need a first line?
+            </button>
           </div>
         ) : null}
 
@@ -276,13 +261,11 @@ export function ChatConversation({
                   </span>
                   {message.body}
                 </div>
-                <span className="message-meta">
-                  {message.failed
-                    ? "Not sent. Reconnect and try again."
-                    : message.pending
-                      ? "Sending…"
-                      : formatTime(message.ts)}
-                </span>
+                {message.failed || message.pending ? (
+                  <span className="message-meta">
+                    {message.failed ? "Not sent" : "Sending…"}
+                  </span>
+                ) : null}
               </div>
             </li>
           ))}
@@ -290,15 +273,14 @@ export function ChatConversation({
 
         {partnerTyping ? (
           <div className="partner-typing" aria-live="polite">
-            <Avatar name={match.partner.display_name} size="sm" />
-            <span>
-              <i className="typing-dots" aria-hidden>
-                <i />
-                <i />
-                <i />
-              </i>
+            <span className="visually-hidden">
               {match.partner.display_name} is typing
             </span>
+            <i className="typing-dots" aria-hidden>
+              <i />
+              <i />
+              <i />
+            </i>
           </div>
         ) : null}
       </div>
@@ -328,19 +310,21 @@ export function ChatConversation({
             aria-label="Message"
             maxLength={MAX_MESSAGE}
           />
-          <div className="composer-foot">
-            <span>
-              Enter to send
-              <i aria-hidden>·</i>
-              Shift + Enter for a new line
+          {draft.length > MAX_MESSAGE - 200 ? (
+            <span className="composer-count">
+              {draft.length}/{MAX_MESSAGE}
             </span>
-            {draft.length > MAX_MESSAGE - 200 ? (
-              <span className="composer-count">
-                {draft.length}/{MAX_MESSAGE}
-              </span>
-            ) : null}
-          </div>
+          ) : null}
         </div>
+        <button
+          type="button"
+          className="composer-deck"
+          onClick={() => setDeckOpen(true)}
+          aria-label="Open conversation deck"
+          title="Conversation deck"
+        >
+          <Sparkles size={17} aria-hidden />
+        </button>
         <button
           type="submit"
           className="composer-send"
@@ -350,6 +334,12 @@ export function ChatConversation({
           <ArrowUp size={20} aria-hidden />
         </button>
       </form>
+
+      <IcebreakerDeck
+        open={deckOpen}
+        onClose={() => setDeckOpen(false)}
+        onPick={usePrompt}
+      />
     </div>
   );
 }

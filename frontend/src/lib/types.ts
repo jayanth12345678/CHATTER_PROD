@@ -66,6 +66,20 @@ export interface PublicStats {
   server_time: string;
 }
 
+export type IcebreakerTone = "cozy" | "playful" | "deep";
+
+export interface IcebreakerPrompt {
+  id: string;
+  tone: IcebreakerTone;
+  text: string;
+}
+
+export interface IcebreakerDeck {
+  tone: IcebreakerTone;
+  prompts: IcebreakerPrompt[];
+  server_time: string;
+}
+
 export interface SessionCreateInput {
   display_name: string;
   age_confirmed: boolean;

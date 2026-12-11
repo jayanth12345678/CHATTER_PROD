@@ -1,5 +1,7 @@
 import type {
   Acceptance,
+  IcebreakerDeck,
+  IcebreakerTone,
   LegalBundle,
   LegalDocument,
   PublicStats,
@@ -134,6 +136,11 @@ export const api = {
 
   stats(): Promise<PublicStats> {
     return request<PublicStats>("/v1/presence/summary");
+  },
+
+  icebreakers(tone: IcebreakerTone, limit = 8): Promise<IcebreakerDeck> {
+    const params = new URLSearchParams({ tone, limit: String(limit) });
+    return request<IcebreakerDeck>(`/v1/icebreakers?${params.toString()}`);
   },
 };
 

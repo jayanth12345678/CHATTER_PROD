@@ -1,4 +1,4 @@
-import { Lock, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { EndedPanel } from "../components/chat/EndedPanel";
@@ -245,32 +245,29 @@ function ChatRoom({
     <main id="main" className="chat-page">
       <div className="container chat-page-inner">
         <div className="chat-frame">
-          <div className="chat-topbar">
-            <span
-              className={`connection-pill conn-${socket.connection}`}
-              aria-live="polite"
-            >
-              <i aria-hidden />
-              {CONNECTION_LABEL[socket.connection]}
-            </span>
-            <span className="chat-top-note">
-              <Lock size={12} aria-hidden />
-              Anonymous session
-            </span>
-            <div className="chat-top-actions">
-              <span className="chat-top-name">{me.session.display_name}</span>
-              <button
-                type="button"
-                className="rail-toggle"
-                onClick={() => setRailOpen((current) => !current)}
-                aria-expanded={railOpen}
-                aria-controls="session-rail"
+          {!socket.match ? (
+            <div className="chat-topbar">
+              <span
+                className={`connection-pill conn-${socket.connection}`}
+                aria-live="polite"
               >
-                <ShieldCheck size={15} aria-hidden />
-                <span>Safety</span>
-              </button>
+                <i aria-hidden />
+                {CONNECTION_LABEL[socket.connection]}
+              </span>
+              <div className="chat-top-actions">
+                <button
+                  type="button"
+                  className="rail-toggle"
+                  onClick={() => setRailOpen(true)}
+                  aria-expanded={railOpen}
+                  aria-controls="session-rail"
+                >
+                  <ShieldCheck size={15} aria-hidden />
+                  <span>Safety</span>
+                </button>
+              </div>
             </div>
-          </div>
+          ) : null}
 
           <ConnectionBanner
             connection={socket.connection}
@@ -298,6 +295,7 @@ function ChatRoom({
                   onEnd={openEnd}
                   onReport={openReport}
                   onBlock={openBlock}
+                  onOpenSafety={() => setRailOpen(true)}
                 />
               ) : (
                 <div className="stage-scroll">
