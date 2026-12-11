@@ -35,6 +35,27 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 
 ---
 
+## Done this session — First-minute polish
+
+**Problem:** the first seconds after a match should feel ready, not like another
+screen to operate. The composer was not focused, the empty state offered a second
+icebreaker entry, and some copy promised more than the system does.
+
+**What shipped:**
+
+- The composer focuses when a match opens on a fine-pointer device; touch devices
+  keep the keyboard closed. A prefilled opener keeps the caret at the end.
+- Removed the empty-state “Need a first line?” button. The composer’s deck icon is
+  now the single icebreaker entry, available before and after the first message.
+- Copy tightened: “one screen” instead of “one tap,” no “random pairing” claim,
+  no fixed “20 seconds” promise, and no “nothing is saved” line. The search screen
+  now says no chat exists until a match.
+- No backend, schema, or WebSocket changes.
+- Verified: `npm run build` passes; `ruff check app tests` clean; **57 backend
+  tests passed** against real Postgres + Redis.
+
+---
+
 ## Done this session — End-of-chat flow
 
 **Problem:** the optional rating card sat between the user and the next actions.

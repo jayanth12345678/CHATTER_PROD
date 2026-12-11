@@ -1307,28 +1307,6 @@
   opacity: 0.86;
 }
 
-.intro-deck {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--ink-soft);
-  font-size: 10.5px;
-  transition:
-    border-color var(--fast) var(--ease),
-    background-color var(--fast) var(--ease),
-    color var(--fast) var(--ease);
-}
-
-.intro-deck:hover {
-  border-color: var(--line-strong);
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  color: var(--ink);
-}
-
 .message-list {
   display: flex;
   flex-direction: column;

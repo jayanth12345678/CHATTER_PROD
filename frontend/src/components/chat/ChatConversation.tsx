@@ -91,6 +91,21 @@ export function ChatConversation({
     resize();
   }, []);
 
+  useEffect(() => {
+    // Desktop users expect the composer to be ready. On touch devices an
+    // automatic focus would pop the keyboard and shift the whole layout.
+    if (
+      document.visibilityState === "visible" &&
+      window.matchMedia("(pointer: fine)").matches
+    ) {
+      const field = textareaRef.current;
+      if (field) {
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
+      }
+    }
+  }, [match.matchId]);
+
   const send = () => {
     const body = draft.trim();
     if (!body || !connected) return;
@@ -232,14 +247,6 @@ export function ChatConversation({
             {match.summary ? (
               <p className="intro-context">{match.summary}</p>
             ) : null}
-            <button
-              type="button"
-              className="intro-deck"
-              onClick={() => setDeckOpen(true)}
-            >
-              <Sparkles size={13} aria-hidden />
-              Need a first line?
-            </button>
           </div>
         ) : null}
 

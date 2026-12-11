@@ -40,8 +40,9 @@ export function Lobby({
           One <span className="hl serif-italic">stranger</span>.
         </h1>
         <p>
-          The queue pairs two adults at random. No profiles, no browsing — just
-          a conversation that either of you can end at any moment.
+          The queue introduces two adults, one conversation at a time. No
+          profiles, no browsing — just a conversation either of you can end at
+          any moment.
         </p>
         <div className="lobby-actions">
           <button
@@ -53,7 +54,9 @@ export function Lobby({
             {starting ? "Opening the queue…" : "Meet a stranger"}
             {starting ? null : <ArrowUpRight size={18} aria-hidden />}
           </button>
-          <span className="lobby-wait mono">Usually under 20 seconds</span>
+          <span className="lobby-wait mono">
+            Usually quick when people are online
+          </span>
         </div>
         <ul className="lobby-trust">
           <li>

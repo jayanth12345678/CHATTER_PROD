@@ -55,8 +55,8 @@ export function Searching({
           <span className="serif-italic">on your wavelength.</span>
         </h1>
         <p>
-          We pair people in arrival order. You can cancel at any time — nothing
-          is saved until a match is made.
+          We pair people from the queue, one conversation at a time. You can
+          cancel at any time — no chat is created until you match.
         </p>
 
         <dl className="search-status" aria-label="Matchmaking status">
@@ -90,7 +90,7 @@ export function Searching({
             <ArrowLeft size={16} aria-hidden />
             Cancel search
           </button>
-          <span className="mono">Matching is random</span>
+          <span className="mono">No profiles</span>
         </div>
       </div>
 

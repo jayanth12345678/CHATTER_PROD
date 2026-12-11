@@ -153,7 +153,7 @@ export function Onboarding() {
             </span>
             <h1 id="gate-title">Pick a name. Start talking.</h1>
             <p className="gate-lede">
-              One tap into the queue. No account, no photos, no inbox to manage.
+              One screen into the queue. No account, no photos, no inbox to manage.
             </p>
           </header>
 

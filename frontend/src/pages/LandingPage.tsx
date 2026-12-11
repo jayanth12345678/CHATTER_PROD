@@ -69,7 +69,7 @@ const HOW_IT_WORKS = [
   {
     number: "02",
     title: "Let the queue decide",
-    body: "We pair two adults at random, one conversation at a time. No swiping, no browsing, no choosing people like products on a shelf.",
+    body: "We bring two adults together, one conversation at a time. No swiping, no browsing, no choosing people like products on a shelf.",
     tint: "mint",
     icon: Shuffle,
   },
@@ -240,7 +240,9 @@ export function LandingPage() {
             Take me to the queue
             <ArrowUpRight size={16} aria-hidden />
           </Link>
-          <span className="mono">No sign-up. About 20 seconds to a match.</span>
+          <span className="mono">
+            No sign-up. Usually quick when people are online.
+          </span>
         </div>
       </section>
 
