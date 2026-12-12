@@ -6,6 +6,7 @@ import {
   Gamepad2,
   Grid3x3,
   Heart,
+  Layers2,
   Link2,
   ListChecks,
   MoreHorizontal,
@@ -38,6 +39,7 @@ import type {
   TodFormat,
   TodMode,
   TodTone,
+  UnoMode,
 } from "../../lib/types";
 import { useElapsedSeconds } from "../../hooks/useElapsedSeconds";
 import { Avatar } from "../Avatar";
@@ -53,6 +55,7 @@ import { PresenceNotice } from "./PresenceNotice";
 import { RedGreenFlagDialog } from "./RedGreenFlag";
 import { TicTacToeDialog } from "./TicTacToe";
 import { TwoLiesDialog } from "./TwoLies";
+import { UnoDialog } from "./Uno";
 import {
   TruthOrDareDialog,
   TodToneDialog,
@@ -109,6 +112,10 @@ export function ChatConversation({
   onChooseCard,
   onAnswer,
   onPass,
+  onUnoMode,
+  onUnoPlay,
+  onUnoDraw,
+  onUnoPass,
   onNudgeGame,
   onLeaveGame,
   onClearGameError,
@@ -169,6 +176,10 @@ export function ChatConversation({
   onChooseCard: (gameId: string, choice: TodChoice) => boolean;
   onAnswer: (gameId: string, text: string) => boolean;
   onPass: (gameId: string) => boolean;
+  onUnoMode: (gameId: string, mode: UnoMode) => boolean;
+  onUnoPlay: (gameId: string, cardId: string, color?: string) => boolean;
+  onUnoDraw: (gameId: string) => boolean;
+  onUnoPass: (gameId: string) => boolean;
   onNudgeGame: (gameId: string) => boolean;
   onLeaveGame: (gameId: string) => boolean;
   onClearGameError: () => void;
@@ -201,6 +212,7 @@ export function ChatConversation({
     liveGame?.game === "guess_the_drawing"
       ? liveGame.guess_the_drawing ?? null
       : null;
+  const liveUno = liveGame?.game === "uno" ? liveGame.uno ?? null : null;
   const openBoard = Boolean(liveGame && liveGame.status === "active");
   const gameOpenable = Boolean(
     liveGame && (liveGame.status === "invited" || liveGame.status === "active"),
@@ -226,13 +238,17 @@ export function ChatConversation({
               ? liveGame.status === "invited"
                 ? "Guess the Drawing invite"
                 : "Open Guess the Drawing"
-              : liveGame?.game === "tic_tac_toe"
+              : liveGame?.game === "uno"
                 ? liveGame.status === "invited"
-                  ? "Tic Tac Toe invite"
-                  : "Open Tic Tac Toe"
-                : liveGame?.status === "invited"
-                  ? "Connect 4 invite"
-                  : "Open Connect 4";
+                  ? "UNO invite"
+                  : "Open UNO"
+                : liveGame?.game === "tic_tac_toe"
+                  ? liveGame.status === "invited"
+                    ? "Tic Tac Toe invite"
+                    : "Open Tic Tac Toe"
+                  : liveGame?.status === "invited"
+                    ? "Connect 4 invite"
+                    : "Open Connect 4";
 
   useEffect(() => {
     // Accepting the invite publishes game.started for both people; opening the
@@ -273,6 +289,18 @@ export function ChatConversation({
       setGameOpen(true);
     }
   }, [liveGame?.game, liveGame?.status, liveDoodle?.phase]);
+
+  useEffect(() => {
+    // A natural UNO win opens the recap once. A timeout-abandoned table stays
+    // on the quiet strip so the panel never shoves itself over the chat.
+    if (
+      liveGame?.game === "uno" &&
+      liveGame.status === "won" &&
+      liveUno?.phase === "complete"
+    ) {
+      setGameOpen(true);
+    }
+  }, [liveGame?.game, liveGame?.status, liveUno?.phase]);
 
   const openCurrentGame = () => {
     setMenuOpen(false);
@@ -320,6 +348,13 @@ export function ChatConversation({
     onClearGameError();
     setGameOpen(false);
     setNhiePickerOpen(true);
+  };
+
+  const startUno = () => {
+    setMenuOpen(false);
+    onClearGameError();
+    setGameOpen(false);
+    onInviteGame("uno");
   };
 
   const startGuessTheDrawing = () => {
@@ -502,6 +537,8 @@ export function ChatConversation({
                         <Heart size={15} aria-hidden />
                       ) : liveGame?.game === "guess_the_drawing" ? (
                         <Paintbrush size={15} aria-hidden />
+                      ) : liveGame?.game === "uno" ? (
+                        <Layers2 size={15} aria-hidden />
                       ) : liveGame?.game === "tic_tac_toe" ? (
                         <Pencil size={15} aria-hidden />
                       ) : (
@@ -566,6 +603,10 @@ export function ChatConversation({
                       >
                         <Heart size={15} aria-hidden />
                         Play Never Have I Ever
+                      </button>
+                      <button type="button" role="menuitem" onClick={startUno}>
+                        <Layers2 size={15} aria-hidden />
+                        Play UNO
                       </button>
                     </>
                   )
@@ -948,6 +989,44 @@ export function ChatConversation({
             }}
           />
 
+          <UnoDialog
+            open={gameOpen && liveGame?.game === "uno"}
+            game={liveGame?.game === "uno" ? liveGame : null}
+            result={gameResult}
+            selfId={selfId}
+            partnerName={match.partner.display_name}
+            error={gameError}
+            onMode={(gameId, mode) => onUnoMode(gameId, mode)}
+            onPlay={(gameId, cardId, color) =>
+              onUnoPlay(gameId, cardId, color)
+            }
+            onDraw={(gameId) => onUnoDraw(gameId)}
+            onPass={(gameId) => onUnoPass(gameId)}
+            onResolveVote={(gameId) => onResolveVote(gameId)}
+            onAccept={(gameId) => {
+              const sent = onAcceptGame(gameId);
+              if (sent) setGameOpen(true);
+              return sent;
+            }}
+            onDecline={(gameId) => {
+              const sent = onDeclineGame(gameId);
+              setGameOpen(false);
+              return sent;
+            }}
+            onLeave={(gameId) => {
+              if (onLeaveGame(gameId)) {
+                setGameOpen(false);
+                return true;
+              }
+              return false;
+            }}
+            onPlayAgain={() => onInviteGame("uno")}
+            onClose={() => {
+              setGameOpen(false);
+              onClearGameError();
+            }}
+          />
+
           <TicTacToeDialog
             open={gameOpen && liveGame?.game === "tic_tac_toe"}
             game={liveGame?.game === "tic_tac_toe" ? liveGame : null}
@@ -981,6 +1060,7 @@ export function ChatConversation({
           liveGame?.game !== "two_lies" &&
           liveGame?.game !== "never_have_i_ever" &&
           liveGame?.game !== "guess_the_drawing" &&
+          liveGame?.game !== "uno" &&
           liveGame?.game !== "tic_tac_toe" ? (
             <ConnectFourDialog
               open={gameOpen}

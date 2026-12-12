@@ -64,8 +64,8 @@ Rules:
 | `chat.report` | `{"category":"...", "note":"...", "block":true\|false}` | yes | Ends the match, saves a moderation report, optionally blocks. |
 | `chat.block` | `{}` | yes | Ends the match and blocks the partner from future pairing. |
 | `vibe.rate` | `{"match_id":"uuid", "verdict":"would"\|"unsure"\|"no", "tags":["funny","kind"]}` | yes | Post-chat note. `tags` is optional, 0–2 curated slugs. Idempotent per match. |
-| `game.invite` | `{"game":"connect4"\|"tic_tac_toe"\|"truth_or_dare"\|"red_green_flag"\|"two_lies"\|"never_have_i_ever", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/game per match. `tone` is required for Truth or Dare and Never Have I Ever and must be absent for Connect 4, Tic Tac Toe, Red Flag / Green Flag and One Truth, Two Lies. |
-| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the game. Connect 4 and Tic Tac Toe give the host the first move. Truth or Dare starts a 5-second format vote. Red Flag / Green Flag opens its first 10-second statement. One Truth, Two Lies opens the first writing round. Never Have I Ever deals its first prompt. |
+| `game.invite` | `{"game":"connect4"\|"tic_tac_toe"\|"uno"\|"truth_or_dare"\|"red_green_flag"\|"two_lies"\|"never_have_i_ever", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/game per match. `tone` is required for Truth or Dare and Never Have I Ever and must be absent for Connect 4, Tic Tac Toe, UNO, Red Flag / Green Flag and One Truth, Two Lies. |
+| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the game. Connect 4 and Tic Tac Toe give the host the first move. UNO starts a 10-second classic/stacking mode vote. Truth or Dare starts a 5-second format vote. Red Flag / Green Flag opens its first 10-second statement. One Truth, Two Lies opens the first writing round. Never Have I Ever deals its first prompt. |
 | `game.decline` | `{"game_id":"uuid"}` | yes | Only the invited guest; closes the invite without touching the chat. |
 | `game.move` | `{"game_id":"uuid", "column":0}` | yes | Connect 4 only. Column 0–6. The server owns the board, turn order and win detection. |
 | `game.cell` | `{"game_id":"uuid", "cell":0}` | yes | Tic Tac Toe only. Cell 0–8 in reading order. The server owns the board, turn order and win detection. |
@@ -75,7 +75,7 @@ Rules:
 | `game.guess` | `{"game_id":"uuid", "statement_id":"s2"}` | yes | One Truth, Two Lies only, during `guessing`. Each person marks which of the partner's three statements is true. One guess per round; repeating the same guess is idempotent, changing it is rejected. The partner only sees that a guess arrived until both are in. |
 | `game.nhie.answer` | `{"game_id":"uuid", "answer":"have"\|"never"}` | yes | Never Have I Ever only, during `answering`. Each person privately answers the open prompt once. Repeating the same answer is idempotent; changing it is rejected. The partner only sees that an answer arrived until both are in, then both answers reveal together. |
 | `game.nhie.next` | `{"game_id":"uuid"}` | yes | Never Have I Ever only, during `reveal`. Either person advances to the next prompt without waiting for the reveal timer. The server ignores it outside `reveal`, so a duplicate tap is harmless. |
-| `game.resolve` | `{"game_id":"uuid"}` | yes | A safe client nudge at a deadline. Truth or Dare: resolve the 5-second format vote. Red Flag / Green Flag: close the 10-second statement if it is still open. One Truth, Two Lies: close an expired writing, guessing or reveal phase. Never Have I Ever: close an expired answering or reveal phase. The server ignores it before the deadline or outside the matching phase, so calling it twice is harmless. |
+| `game.resolve` | `{"game_id":"uuid"}` | yes | A safe client nudge at a deadline. UNO: resolve the 10-second mode vote, or auto-draw/pass an expired turn. Truth or Dare: resolve the 5-second format vote. Red Flag / Green Flag: close the 10-second statement if it is still open. One Truth, Two Lies: close an expired writing, guessing or reveal phase. Never Have I Ever: close an expired answering or reveal phase. The server ignores it before the deadline or outside the matching phase, so calling it twice is harmless. |
 | `game.draw` | `{"game_id":"uuid", "mode":"truth"\|"dare"}` | yes | Truth or Dare only, during `choosing`. The taker picks truth or dare. A `curated` game deals three cards for the giver; a `custom` game opens the giver's writing box. Moves to `giving`. |
 | `game.choose` | `{"game_id":"uuid", "prompt_id":"uuid"}` or `{"game_id":"uuid", "custom_text":"..."}` | yes | Truth or Dare only, during `giving`. Curated: the giver picks one dealt card. Custom: the giver writes the prompt (1–180 characters, no links/handles/contact details). Moves to `answering`. |
 | `game.answer` | `{"game_id":"uuid", "text":"..."}` | yes | Truth or Dare only, during `answering`. Only the taker may answer. The answer is 1–500 characters, stays inside the game panel, and closes the round; roles swap and the next round opens with a new choice. No links/handles/contact details. |
@@ -89,6 +89,10 @@ Rules:
 | `game.doodle.skip` | `{"game_id":"uuid", "round":1}` | yes | Guess the Drawing only, during `drawing`. The artist gives up on the word; the round closes as missed and the reveal opens. |
 | `game.doodle.next` | `{"game_id":"uuid", "round":1}` | yes | Guess the Drawing only, during `reveal`. Either person advances without waiting for the reveal clock. A stale round is a harmless conflict. |
 | `game.doodle.peek` | `{"game_id":"uuid", "round":1}` | yes | Guess the Drawing only. The artist asks for the secret word on their own connection. The server replies with a targeted `game.doodle.word` event; the word is never placed in a room event before the reveal. Rate-limited. |
+| `game.uno.mode` | `{"game_id":"uuid", "mode":"basic"\|"stacking"}` | yes | UNO only, during `mode_vote`. Each person votes once and cannot change it. Both the same wins; different votes are decided by whoever voted first. A lone vote wins at the deadline; no votes fall back to `basic`. As soon as both votes are in, the server deals the hands and starts play. |
+| `game.uno.play` | `{"game_id":"uuid", "card_id":"r7a", "color":"red"}` | yes | UNO only, during `playing`, on your turn. `card_id` must already be in your hand; the server owns colour, symbol and stacking legality. `color` is required only for a wild or wild draw four and must be one of `red`, `yellow`, `green`, `blue`. A number, skip, reverse or draw card is refused while a draw is pending unless it legally stacks. The client never sends a hand, a draw pile or a winner. |
+| `game.uno.draw` | `{"game_id":"uuid"}` | yes | UNO only, during `playing`, on your turn. With no pending draw, draw one card; a playable drawn card waits for `game.uno.play` or `game.uno.pass`, an unplayable one ends the turn. With a pending draw, take the whole stack, clear it and give the turn back to the last person who stacked. In `basic` mode a draw card is resolved automatically by the server. |
+| `game.uno.pass` | `{"game_id":"uuid"}` | yes | UNO only, after you drew a playable card. Keep it and end your turn. Calling it without a drawn card is a conflict; a duplicate tap is harmless after the turn moves. |
 | `game.leave` | `{"game_id":"uuid"}` | yes | Either participant ends the open invite or game at any time. The chat is unaffected. |
 
 ### Report categories
@@ -115,8 +119,8 @@ Rules:
 | `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
 | `connection.ready` | `{connection_id, match_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. `match_id` is the Spark's source match. |
 | `game.invited` | `GameView` | A fresh invite. Both people receive it; the guest can accept or decline. |
-| `game.started` | `GameView` | The guest accepted. Connect 4 and Tic Tac Toe start their board with the host to move; Truth or Dare enters `mode_vote`; Red Flag / Green Flag opens its first 10-second statement; One Truth, Two Lies opens its first writing round; Never Have I Ever opens its first answering round; Guess the Drawing opens round one with the host as the artist. The invite and shared state never carry the secret word. |
-| `game.state` | `GameView` | A column or cell, vote, format lock, truth/dare choice, card, prompt, answer, pass, flag choice, statement set, guess, Never Have I Ever answer or next-prompt action, doodle guess/skip/next/timeout, or other accepted action produced a new state. Both people receive the new state. A Red Flag / Green Flag state never carries either person's choice for the open statement, a One Truth, Two Lies writing state never carries either person's sentences, a Never Have I Ever answering state never carries either person's answer, and a Guess the Drawing drawing state never carries the secret word. |
+| `game.started` | `GameView` | The guest accepted. Connect 4 and Tic Tac Toe start their board with the host to move; UNO enters its 10-second mode vote; Truth or Dare enters `mode_vote`; Red Flag / Green Flag opens its first 10-second statement; One Truth, Two Lies opens its first writing round; Never Have I Ever opens its first answering round; Guess the Drawing opens round one with the host as the artist. The invite and shared state never carry the secret word. |
+| `game.state` | `GameView` | A column or cell, vote, format lock, truth/dare choice, card, prompt, answer, pass, flag choice, statement set, guess, Never Have I Ever answer or next-prompt action, doodle guess/skip/next/timeout, UNO play/draw/pass/mode lock, or other accepted action produced a new state. Both people receive the new state. A Red Flag / Green Flag state never carries either person's choice for the open statement, a One Truth, Two Lies writing state never carries either person's sentences, a Never Have I Ever answering state never carries either person's answer, a Guess the Drawing drawing state never carries the secret word, and an UNO state is delivered separately to each person so it only ever carries that person's hand. |
 | `game.nudged` | `{game_id, by_session_id}` | Truth or Dare only. A nudge from the other person; clients ignore their own. |
 | `game.doodle.live` | `{game_id, round, stroke_id, seq, color, width, tool, points, author_session_id}` | Guess the Drawing only. The artist's in-progress stroke chunk. Transient: never stored, so a refresh mid-stroke loses only that unfinished stroke. Clients ignore their own echo. |
 | `game.doodle.stroke` | `{game_id, round, stroke_id, color, width, tool, points, author_session_id}` | Guess the Drawing only. A completed stroke is now part of the authoritative drawing. Clients ignore their own echo because they already drew it locally; the partner replaces the matching live draft with this final stroke. |
@@ -150,7 +154,8 @@ Common shape for all in-chat games (Connect 4 example):
   "red_green_flag": null,
   "two_lies": null,
   "never_have_i_ever": null,
-  "guess_the_drawing": null
+  "guess_the_drawing": null,
+  "uno": null
 }
 ```
 
@@ -158,10 +163,13 @@ Common shape for all in-chat games (Connect 4 example):
 `completed` (Truth or Dare, Red Flag / Green Flag, One Truth, Two Lies and
 Never Have I Ever). `won` and `draw` close a board game (Connect 4, Tic Tac
 Toe, or Guess the Drawing) — Guess the Drawing uses the same statuses for its
-points result, with `winner_session_id` set for a win and `null` for a tie;
+points result, with `winner_session_id` set for a win and `null` for a tie.
+UNO closes with `won` for the player who emptied their hand and `abandoned`
+when repeated turn timeouts end the game; its `uno.end_reason` says which.
 `completed` closes a cooperative game. The client never sends a board, prompt
 text for a dealt card, a flag choice, two-lies statement text for someone else,
-a Never Have I Ever answer for the partner, a drawing winner, or a secret word.
+a Never Have I Ever answer for the partner, a drawing winner, a secret word, or
+an UNO hand.
 
 #### Connect 4
 
@@ -240,6 +248,103 @@ reach `150`; a missed or skipped round scores nothing. The artist rotates every
 round and the higher total wins. A draw is possible. The secret word,
 completed strokes, guesses and per-round words are erased when the game ends;
 only the neutral round results and scores remain.
+
+#### UNO
+
+`board` is `[]`, `truth_or_dare`, `red_green_flag`, `two_lies`,
+`never_have_i_ever` and `guess_the_drawing` are `null`, and `uno` carries the
+authoritative game. The invite is mode-neutral; after the guest accepts, both
+people get a **10-second mode vote**:
+
+- `basic` — a draw card is resolved by the server immediately. Playing a Draw
+  Two makes the opponent draw two and lose their turn, so the player who played
+  it goes again. Wild Draw Four does the same with four cards.
+- `stacking` — a Draw Two can be answered with another Draw Two; a Wild Draw
+  Four can answer a Draw Two or another Wild Draw Four. The pending amount
+  grows until someone takes the whole stack. The person who stacked last then
+  plays again. A stack is never applied to a hand silently.
+
+Matching votes win, a split goes to whoever voted first, a lone vote wins at the
+deadline, and no votes fall back to `basic`. The server deals only when the mode
+locks, so an invite or a vote frame never contains a card.
+
+```json
+{
+  "mode": "stacking",
+  "phase": "playing",
+  "votes": [
+    { "session_id": "uuid", "mode": "stacking" }
+  ],
+  "mode_reason": "agreed",
+  "hand": [
+    { "id": "r7a", "color": "red", "kind": "number", "value": 7 },
+    { "id": "w4c", "color": null, "kind": "wild_draw_four", "value": null }
+  ],
+  "hand_count": 2,
+  "opponent_hand_count": 6,
+  "top_card": { "id": "g5a", "color": "green", "kind": "number", "value": 5 },
+  "active_color": "green",
+  "draw_pile_count": 63,
+  "discard_count": 17,
+  "turn_session_id": "uuid",
+  "pending_draw": 0,
+  "pending_kind": null,
+  "drawn_card_id": null,
+  "can_draw": true,
+  "can_pass": false,
+  "playable_card_ids": ["r7a"],
+  "winner_session_id": null,
+  "end_reason": null,
+  "cards_left": { "host_session_id": 2, "guest_session_id": 6 },
+  "history": [
+    {
+      "by": "uuid",
+      "kind": "play",
+      "card": { "id": "g5a", "color": "green", "kind": "number", "value": 5 },
+      "color": "green",
+      "pending_draw": 0
+    }
+  ]
+}
+```
+
+`phase` is `mode_vote`, `playing` or `complete`. `mode` is `null` only during
+the vote. `hand` is the viewer's own cards and is never the partner's hand;
+`opponent_hand_count` is the only partner information in the frame. The server
+publishes UNO state on each person's private `user_channel`, not the shared room
+channel, and a reconnect snapshot is built for that one session.
+
+Rules the server owns:
+
+1. One 108-card deck: per colour one 0, two each of 1–9, two Skip, two Reverse
+   and two Draw Two, plus four Wild and four Wild Draw Four. Seven cards each;
+   the first discard is a number card so nobody starts on an action effect. The
+   host moves first.
+2. A card is legal when it matches the active colour, matches the top number or
+   action symbol, or is a wild. A Wild or Wild Draw Four needs a colour choice
+   in the same action. Wild Draw Four is always legal; there is no challenge.
+3. With two players, Skip and Reverse both skip the opponent, so the player who
+   played one goes again. A wild just changes the colour and passes the turn.
+4. In `basic`, a Draw Two or Wild Draw Four makes the opponent draw
+   immediately and returns the turn to the player who played it. In `stacking`,
+   it creates a `pending_draw`; the opponent may stack a legal draw card or
+   `game.uno.draw` to take the whole amount. Taking the stack returns the turn
+   to the last person who stacked.
+5. On your turn you may play a legal card or draw one. A drawn card that is
+   playable waits for `game.uno.play` or `game.uno.pass`; one that is not
+   playable ends the turn immediately. You cannot draw again while a drawn card
+   is waiting. If the draw pile is empty, the discard pile is reshuffled except
+   for the top card.
+6. Emptying your hand wins immediately. UNO is called automatically at one
+   card; there is no penalty window. A final draw card does not need to be
+   resolved against the opponent before the result is published.
+7. Each turn lasts `UNO_TURN_SECONDS` (default 60). An expired turn auto-draws
+   and passes (or takes a pending stack). Four combined timeouts abandon the
+   game with `reason:"timeout"` instead of keeping an idle table alive forever.
+8. The completed state is scrubbed of both hands, the draw pile and play
+   history; `cards_left`, the final top card, `active_color`, the mode, the
+   turn count and the winner remain for the recap. An UNO game is unranked,
+   unrated and never creates a Spark or connection.
 
 #### Truth or Dare
 
@@ -789,13 +894,19 @@ underneath.
    turn, rejects a full column or taken square, checks win/draw, and flips the
    turn. A client cannot claim a win.
 4. Each turn has `GAME_TURN_SECONDS` (default 120). On expiry the board is
-   abandoned with `reason:"timeout"`; the conversation is untouched.
+   abandoned with `reason:"timeout"`; the conversation is untouched. UNO uses
+   `UNO_TURN_SECONDS` (default 60) and auto-draws instead of abandoning on the
+   first expiry.
 5. Any participant can `game.leave`. A finished, declined or abandoned game can
    be replaced by a fresh invite. A new match always starts without a game.
 6. Ending the match abandons an open game. A reconnect restores an open invite
    or board in `hello.ack.active_match.game` and `match.resumed.game`; expired
-   games are closed instead of restored.
+   games are closed instead of restored. An UNO reconnect carries only that
+   session's hand.
 7. Games are unranked, unrated and never create a Spark or connection.
+8. UNO hands are private: the room never receives either hand, and a finished
+   UNO state is scrubbed of both hands, the draw pile and the play history
+   before the result is stored or published.
 
 ### Truth or Dare
 

@@ -40,6 +40,8 @@ from app.schemas import (
     GameInvitePayload,
     GameMovePayload,
     GameNhieAnswerPayload,
+    GameUnoModePayload,
+    GameUnoPlayPayload,
     GameVotePayload,
     GameWritePayload,
     HelloPayload,
@@ -434,6 +436,42 @@ async def _dispatch(
                 await games.guess(
                     db, session, payload.game_id, payload.statement_id
                 )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.uno.mode":
+            assert isinstance(payload, GameUnoModePayload)
+            async with get_session_factory()() as db:
+                await games.uno_mode(
+                    db, session, payload.game_id, payload.mode
+                )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.uno.play":
+            assert isinstance(payload, GameUnoPlayPayload)
+            async with get_session_factory()() as db:
+                await games.uno_play(
+                    db,
+                    session,
+                    payload.game_id,
+                    payload.card_id,
+                    color=payload.color,
+                )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.uno.draw":
+            assert isinstance(payload, GameIdPayload)
+            async with get_session_factory()() as db:
+                await games.uno_draw(db, session, payload.game_id)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.uno.pass":
+            assert isinstance(payload, GameIdPayload)
+            async with get_session_factory()() as db:
+                await games.uno_pass(db, session, payload.game_id)
             await connection.send_ack(client_seq, event_type)
             return True
 

@@ -27,6 +27,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Saved connections + streaks | ✅ v1 | private mutual keep, 3-link cap, online ring, UTC shared streak, report freeze/block sever |
 | Connect 4 | ✅ v1 | server-authoritative board, invite/accept/decline/move/leave, reconnect, turn timer, match-bound |
 | Tic Tac Toe | ✅ v1 | server-authoritative 9-cell board, host X / guest O, `game.cell`, turn timer, reconnect, match-bound |
+| UNO | ✅ v1 | server-owned 108-card deck, 10s Basic/Stacking vote, private hands, +2/+4 stacking, 60s turns, reconnect, match-bound |
 | Guess the Drawing | ✅ v1 | server-owned word deck, alternating artist/guesser, streamed vector strokes, live relay, speed scoring, 4-round recap, auto-erase |
 | Truth or Dare | ✅ v2 | 5-second custom/curated vote, taker chooses truth/dare, alternating giver/taker prompts, in-panel Q&A, 72-card deck, auto-erase on end |
 | Red Flag / Green Flag | ✅ v1 | 6 statements × 10 s, private simultaneous red/green call, hidden-answer presence, match % at the end, auto-erase |
@@ -47,6 +48,66 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — UNO
+
+**Goal:** a real two-player UNO table inside the chat, with private hands and no
+new service, media pipeline or dependency.
+
+**What shipped:**
+
+- **Server-owned 108-card UNO.** `backend/app/games/uno.py` owns the deck, both
+  hands, the draw pile, the discard, the active colour, the turn, pending
+  stacks, the timeout counter and the scrubbed recap. Seven cards each. The
+  client can only name one card from its own hand; it never sends a hand, a
+  pile or a winner.
+- **Ten-second Basic/Stacking vote.** The guest accepts, both people vote once,
+  and matching votes win immediately. A split goes to whoever voted first, a
+  lone vote wins at the deadline, and no votes fall back to Basic. Both choices
+  are visible; the server locks the mode and deals.
+- **Private hands.** `GameView.uno` is built per viewer. `game.uno.mode`,
+  `game.uno.play`, `game.uno.draw` and `game.uno.pass` publish on each person's
+  private `user_channel`; the shared room never carries either hand. The
+  reconnect snapshot restores only that session's cards.
+- **Rules.** Colour/value matching, Skip, Reverse, Wild and Wild Draw Four.
+  Basic resolves draw cards instantly; Stacking builds `pending_draw` and lets
+  the other person stack a legal +2/+4 or take the pile. An unplayable draw
+  ends the turn; a playable one waits for play or keep-and-pass. The discard is
+  reshuffled when the pile empties. Emptying a hand wins immediately.
+- **Timeouts and scrubbing.** Each turn is 60 seconds. An expired turn
+  auto-draws and passes, or takes a pending stack; four timeouts close the table
+  with `reason:"timeout"` instead of sweeping forever. A client makes one safe
+  `game.resolve` at the deadline and the maintenance sweep is the fallback.
+  Completion erases both hands, the draw pile and the play history while
+  keeping the counts and winner for the recap.
+- **A quiet table.** One chat-menu entry and one compact strip carry the invite,
+  turn clock, pending stack and result. The modal is one table: opponent backs,
+  draw/discard piles, the hand, a colour chooser for wilds and a compact action
+  bar. Report/block stay in the chat menu; `End game` is always reachable.
+  `frontend/src/styles/uno.css` uses the existing tokens, stays legible in the
+  midnight theme, and has responsive and laptop-height rules.
+- **Events and settings.** `game.uno.mode`, `game.uno.play`, `game.uno.draw`
+  and `game.uno.pass`; the shared invite/accept/decline/leave/state/result and
+  `game.resolve` lifecycle is unchanged. Env: `UNO_MODE_VOTE_SECONDS=10`,
+  `UNO_TURN_SECONDS=60`, `UNO_TIMEOUTS_BEFORE_ABANDON=4`. No migration:
+  `games.state` already exists and `game_type` is VARCHAR(32).
+
+**Verified locally (2026-12-12):**
+
+- `ruff check app tests` clean.
+- Pure rules: **17 passed** (`tests/test_uno_rules.py`) — deck composition,
+  deal, private view, colour/symbol legality, wild choice, stacking, draw/pass,
+  timeout and scrub.
+- Two-session realtime: **6 passed** (`tests/test_uno_realtime.py`) — mode vote,
+  private hands, draw decision, scrubbed win, expired stack and auto-draw,
+  reconnect snapshot and leave/decline.
+- Full backend suite: **296 passed** against real Postgres `5434` + Redis `6380`.
+- `npm run build` passes.
+- Playwright two-browser E2E: **4 passed (2.2 m)**, including a full UNO hand
+  (invite, ten-second vote, legal plays and draws, a real win, both recaps and
+  the play-again invite) alongside the existing chat, games and safety flows.
 
 ---
 

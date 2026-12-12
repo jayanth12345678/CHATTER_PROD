@@ -663,6 +663,71 @@ class GuessTheDrawingView(BaseModel):
     history: list[DoodleRoundView]
 
 
+UnoColor = Literal["red", "yellow", "green", "blue"]
+UnoMode = Literal["basic", "stacking"]
+UnoPhase = Literal["mode_vote", "playing", "complete"]
+UnoKind = Literal[
+    "number",
+    "skip",
+    "reverse",
+    "draw_two",
+    "wild",
+    "wild_draw_four",
+]
+UnoEndReason = Literal["won", "timeout"]
+
+
+class UnoCardView(BaseModel):
+    """One card. Wild cards carry no colour until their owner chooses one."""
+
+    id: str = Field(min_length=1, max_length=24)
+    color: UnoColor | None
+    kind: UnoKind
+    value: int | None = Field(default=None, ge=0, le=9)
+
+
+class UnoVoteView(BaseModel):
+    session_id: UUID
+    mode: UnoMode
+
+
+class UnoHistoryView(BaseModel):
+    """A short public log. It never includes the partner's unplayed cards."""
+
+    by: UUID
+    kind: Literal["play", "draw", "draw_pass", "take_draw", "pass", "timeout"]
+    card: UnoCardView | None = None
+    color: UnoColor | None = None
+    pending_draw: int = Field(ge=0)
+
+
+class UnoView(BaseModel):
+    """The authoritative table. `hand` is always the viewer's own cards."""
+
+    mode: UnoMode | None
+    phase: UnoPhase
+    votes: list[UnoVoteView]
+    mode_reason: Literal["agreed", "first_vote", "only_vote", "default"] | None
+    hand: list[UnoCardView]
+    hand_count: int = Field(ge=0, le=108)
+    opponent_hand_count: int = Field(ge=0, le=108)
+    top_card: UnoCardView | None
+    active_color: UnoColor | None
+    draw_pile_count: int = Field(ge=0, le=108)
+    discard_count: int = Field(ge=0, le=108)
+    turn_session_id: UUID | None
+    pending_draw: int = Field(ge=0, le=108)
+    pending_kind: Literal["draw_two", "wild_draw_four"] | None
+    drawn_card_id: str | None = Field(default=None, max_length=24)
+    can_draw: bool
+    can_pass: bool
+    playable_card_ids: list[str]
+    winner_session_id: UUID | None
+    end_reason: UnoEndReason | None
+    cards_left: dict[str, int]
+    history: list[UnoHistoryView]
+
+
 DoodleCoordinate = Annotated[int, Field(ge=0, le=1000)]
 DoodlePoint = tuple[DoodleCoordinate, DoodleCoordinate]
 
@@ -766,6 +831,21 @@ class GameGuessPayload(BaseModel):
     statement_id: str = Field(pattern=r"^s[1-3]$")
 
 
+class GameUnoModePayload(BaseModel):
+    """One final classic/stacking vote."""
+
+    game_id: UUID
+    mode: UnoMode
+
+
+class GameUnoPlayPayload(BaseModel):
+    """One card id from the caller's own hand, plus a colour for a wild."""
+
+    game_id: UUID
+    card_id: str = Field(min_length=1, max_length=24)
+    color: UnoColor | None = None
+
+
 class GameNhieAnswerPayload(BaseModel):
     """One private Never Have I Ever answer for the open prompt."""
 
@@ -798,7 +878,7 @@ class GameView(BaseModel):
     """Authoritative game state. Connect 4 and Tic Tac Toe use `board`; Truth or
     Dare uses `truth_or_dare`; Red Flag / Green Flag uses `red_green_flag`; One
     Truth, Two Lies uses `two_lies`; Never Have I Ever uses `never_have_i_ever`;
-    Guess the Drawing uses `guess_the_drawing`."""
+    Guess the Drawing uses `guess_the_drawing`; UNO uses `uno`."""
 
     game_id: UUID
     game: GameType
@@ -817,6 +897,7 @@ class GameView(BaseModel):
     two_lies: TwoLiesView | None = None
     never_have_i_ever: NeverHaveIEverView | None = None
     guess_the_drawing: GuessTheDrawingView | None = None
+    uno: UnoView | None = None
 
 
 class ModerationReportView(BaseModel):
@@ -894,6 +975,10 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "game.flag": GameFlagPayload,
     "game.write": GameWritePayload,
     "game.guess": GameGuessPayload,
+    "game.uno.mode": GameUnoModePayload,
+    "game.uno.play": GameUnoPlayPayload,
+    "game.uno.draw": GameIdPayload,
+    "game.uno.pass": GameIdPayload,
     "game.nhie.answer": GameNhieAnswerPayload,
     "game.nhie.next": GameIdPayload,
     "game.resolve": GameIdPayload,
@@ -931,6 +1016,10 @@ ACKED_EVENTS = frozenset(
         "game.flag",
         "game.write",
         "game.guess",
+        "game.uno.mode",
+        "game.uno.play",
+        "game.uno.draw",
+        "game.uno.pass",
         "game.nhie.answer",
         "game.nhie.next",
         "game.resolve",

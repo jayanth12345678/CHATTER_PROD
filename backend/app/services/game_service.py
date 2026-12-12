@@ -1,5 +1,5 @@
-"""In-chat games: Connect 4, Tic Tac Toe, Truth or Dare, Red Flag / Green Flag,
-Two Lies, Never Have I Ever and Guess the Drawing.
+"""In-chat games: Connect 4, Tic Tac Toe, UNO, Truth or Dare, Red Flag / Green
+Flag, Two Lies, Never Have I Ever and Guess the Drawing.
 
 The chat never yields control: an invite is a normal event, a decline leaves the
 conversation untouched, and a game is a panel the pair can close. Every action
@@ -64,6 +64,17 @@ shared only in the reveal. Live pointer chunks are relayed without a database
 write; only completed strokes are stored. Completion erases the drawing, the
 guesses and the words while keeping neutral per-round results and the scoreline.
 
+UNO is a private-hand card game:
+
+    mode_vote -> playing -> complete
+
+Both people vote on classic or stacking for ten seconds. The server deals and
+owns every hand, the discard, the draw pile, the turn and the winner. Only the
+viewer's own hand ever enters a `game.state` frame, so UNO state is published
+separately to each person's user channel instead of the shared room channel.
+Completion removes both hands, the draw pile and the play log while keeping the
+final counts, mode and winner for the recap.
+
 The maintenance sweep auto-advances an expired turn so a game cannot freeze the
 chat. A closed game is scrubbed of prompt/answer text, statement text, drawings,
 guesses and private choices before it is stored or published.
@@ -89,6 +100,7 @@ from app.games import red_green_flag as rgf
 from app.games import tic_tac_toe as ttt
 from app.games import truth_or_dare as tod
 from app.games import two_lies as tl
+from app.games import uno
 from app.models.enums import GameStatus, GameType, MatchStatus
 from app.models.games import Game
 from app.models.sessions import AnonymousSession
@@ -115,6 +127,7 @@ from app.schemas import (
     TwoLiesStatement,
     TwoLiesTopic,
     TwoLiesView,
+    UnoView,
 )
 from app.services.rate_limit import RateLimiter
 from app.settings import Settings, get_settings
@@ -221,6 +234,16 @@ class GameService:
                 normalized,
                 max_rounds=self._settings.never_have_i_ever_rounds,
             )
+        elif game_type == GameType.UNO:
+            if tone is not None:
+                raise AppError(
+                    "GAME_OPTION_INVALID",
+                    "UNO does not use a tone.",
+                    status_code=422,
+                )
+            # The invite is mode-neutral. No card is dealt until the guest
+            # accepts and the short classic/stacking vote locks.
+            initial_state = uno.new_state(session.id, partner.id)
         elif game_type == GameType.GUESS_THE_DRAWING:
             if tone is not None:
                 raise AppError(
@@ -379,6 +402,17 @@ class GameService:
                 game.board = []
                 game.moves = 0
                 self._set_nhie_turn(game, state, now)
+            elif game.game_type == GameType.UNO:
+                # A fresh state drops anything prepared for the invite and
+                # opens the ten-second mode vote. No card exists yet.
+                state = uno.new_state(game.host_session_id, game.guest_session_id)
+                game.state = state
+                game.board = []
+                game.moves = 0
+                game.turn_session_id = None
+                game.turn_deadline_at = now + timedelta(
+                    seconds=self._settings.uno_mode_vote_seconds
+                )
             elif game.game_type == GameType.GUESS_THE_DRAWING:
                 try:
                     state = doodle.begin(state, now_epoch=now.timestamp())
@@ -474,6 +508,118 @@ class GameService:
             self._set_tod_turn(game, state, now)
         await db.commit()
         await self._publish(game.match_id, "game.state", self._view(game))
+        return game
+
+    async def uno_mode(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        mode: str,
+    ) -> Game:
+        """Record one final classic/stacking vote.
+
+        Both votes lock the mode immediately. The first vote breaks a split,
+        matching votes agree, and the deadline path handles a lone or missing
+        vote. A duplicate identical vote is a harmless retry.
+        """
+        game, state, now = await self._uno_action_game(db, session, game_id)
+        if state["phase"] != "mode_vote":
+            raise self._phase_error("The mode vote has closed.")
+        normalized = uno.normalize_mode(mode)
+        if normalized is None:
+            raise AppError(
+                "GAME_OPTION_INVALID",
+                "Pick classic or stacking.",
+                status_code=422,
+            )
+        try:
+            uno.cast_mode_vote(state, session.id, normalized)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_VOTE_INVALID", str(exc), status_code=409
+            ) from exc
+        game.state = state
+        game.moves = 0
+        if state["phase"] == "playing":
+            self._set_uno_turn(game, state, now)
+        else:
+            # A lone vote keeps the original vote deadline instead of
+            # extending it on every tap.
+            game.turn_session_id = None
+        await db.commit()
+        await self._publish_uno(game, "game.state")
+        return game
+
+    async def uno_play(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        card_id: str,
+        *,
+        color: str | None = None,
+    ) -> Game:
+        """Play one card from the caller's hand. The server owns legality."""
+        game, state, now = await self._uno_action_game(db, session, game_id)
+        if state["phase"] != "playing":
+            raise self._phase_error("That game is already over.")
+        try:
+            uno.play_card(state, session.id, card_id, color=color)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_CARD_INVALID", str(exc), status_code=422
+            ) from exc
+        game.moves = int(state.get("turn_count") or 0)
+        if uno.is_complete(state):
+            self._mark_uno_complete(game, state, now)
+            await db.commit()
+            await self._publish_uno(game, "game.result", reason="finished")
+            return game
+        game.state = state
+        self._set_uno_turn(game, state, now)
+        await db.commit()
+        await self._publish_uno(game, "game.state")
+        return game
+
+    async def uno_draw(
+        self, db: AsyncSession, session: AnonymousSession, game_id: uuid.UUID
+    ) -> Game:
+        """Draw one card, or take a pending stack, on the caller's turn."""
+        game, state, now = await self._uno_action_game(db, session, game_id)
+        if state["phase"] != "playing":
+            raise self._phase_error("That game is already over.")
+        try:
+            uno.draw_card(state, session.id)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_DRAW_INVALID", str(exc), status_code=409
+            ) from exc
+        game.state = state
+        game.moves = int(state.get("turn_count") or 0)
+        self._set_uno_turn(game, state, now)
+        await db.commit()
+        await self._publish_uno(game, "game.state")
+        return game
+
+    async def uno_pass(
+        self, db: AsyncSession, session: AnonymousSession, game_id: uuid.UUID
+    ) -> Game:
+        """Keep the card just drawn and end the turn."""
+        game, state, now = await self._uno_action_game(db, session, game_id)
+        if state["phase"] != "playing":
+            raise self._phase_error("That game is already over.")
+        try:
+            uno.pass_after_draw(state, session.id)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_PASS_INVALID", str(exc), status_code=409
+            ) from exc
+        game.state = state
+        game.moves = int(state.get("turn_count") or 0)
+        self._set_uno_turn(game, state, now)
+        await db.commit()
+        await self._publish_uno(game, "game.state")
         return game
 
     async def flag(
@@ -979,6 +1125,23 @@ class GameService:
         self._assert_enabled()
         game = await self._participant_game(db, session, game_id, lock=True)
         now = now_utc()
+        if game.game_type == GameType.UNO:
+            if game.status != GameStatus.ACTIVE:
+                raise self._unavailable()
+            state = self._state_or_none(game)
+            if state is None:
+                await self._abandon(game, db, reason="error", now=now)
+                raise self._unavailable()
+            if game.turn_deadline_at is None or game.turn_deadline_at > now:
+                return game
+            completed = self._apply_uno_timeout(game, state, now)
+            await db.commit()
+            if completed:
+                await self._publish_uno(game, "game.result", reason="timeout")
+            else:
+                await self._publish_uno(game, "game.state")
+            return game
+
         if game.game_type == GameType.RED_GREEN_FLAG:
             if game.status != GameStatus.ACTIVE:
                 raise self._unavailable()
@@ -1373,6 +1536,19 @@ class GameService:
         if game.game_type in (GameType.CONNECT4, GameType.TIC_TAC_TOE):
             await self._abandon(game, db, reason="timeout", now=now)
             return None
+        if game.game_type == GameType.UNO:
+            state = self._state_or_none(game)
+            if state is None:
+                await self._abandon(game, db, reason="error", now=now)
+                return None
+            # An expired vote locks the mode; an expired turn auto-draws. The
+            # snapshot always describes the state after that nudge.
+            completed = self._apply_uno_timeout(game, state, now)
+            await db.commit()
+            if completed:
+                await self._publish_uno(game, "game.result", reason="timeout")
+                return None
+            return self._view(game, viewer_session_id=viewer_session_id)
         state = self._state_or_none(game)
         if state is None:
             await self._abandon(game, db, reason="error", now=now)
@@ -1408,6 +1584,7 @@ class GameService:
         now = now_utc()
         payloads: list[tuple[uuid.UUID, str, dict]] = []
         doodle_words: list[tuple[Game, dict]] = []
+        uno_payloads: list[tuple[Game, str, str | None]] = []
         for game in games:
             if game.status == GameStatus.INVITED:
                 game.status = GameStatus.ABANDONED
@@ -1434,6 +1611,32 @@ class GameService:
                         game.match_id,
                         "game.result",
                         {**self._view(game), "reason": "timeout"},
+                    )
+                )
+                continue
+
+            if game.game_type == GameType.UNO:
+                state = self._state_or_none(game)
+                if state is None:
+                    game.status = GameStatus.ABANDONED
+                    game.ended_at = now
+                    game.turn_session_id = None
+                    game.turn_deadline_at = None
+                    game.state = None
+                    payloads.append(
+                        (
+                            game.match_id,
+                            "game.result",
+                            {**self._view(game), "reason": "error"},
+                        )
+                    )
+                    continue
+                completed = self._apply_uno_timeout(game, state, now)
+                uno_payloads.append(
+                    (
+                        game,
+                        "game.result" if completed else "game.state",
+                        "timeout" if completed else None,
                     )
                 )
                 continue
@@ -1485,6 +1688,8 @@ class GameService:
         await db.commit()
         for match_id, event, payload in payloads:
             await self._publish(match_id, event, payload)
+        for game, event, reason in uno_payloads:
+            await self._publish_uno(game, event, reason=reason)
         for game, state in doodle_words:
             await self._publish_doodle_word(game, state)
         return len(games)
@@ -1566,6 +1771,14 @@ class GameService:
         elif game.game_type == GameType.GUESS_THE_DRAWING:
             state = self._state_or_none(game)
             game.state = doodle.scrub_state(state) if state is not None else None
+        elif game.game_type == GameType.UNO:
+            state = self._state_or_none(game)
+            if state is None or state.get("phase") == "mode_vote":
+                # Nothing was dealt, so there is no table worth keeping. A
+                # declined or expired invite closes with `uno: null`.
+                game.state = None
+            else:
+                game.state = uno.scrub_state(state)
 
     async def _rgf_action_game(
         self,
@@ -2168,6 +2381,8 @@ class GameService:
             state = doodle.state_from_payload(
                 game.state, max_rounds=self._settings.doodle_rounds
             )
+        elif game.game_type == GameType.UNO:
+            state = uno.state_from_payload(game.state)
         elif game.game_type == GameType.TRUTH_OR_DARE:
             state = tod.state_from_payload(
                 game.state, max_rounds=self._settings.truth_or_dare_rounds
@@ -2201,6 +2416,7 @@ class GameService:
         two_lies: TwoLiesView | None = None
         never_have_i_ever: NeverHaveIEverView | None = None
         guess_the_drawing: GuessTheDrawingView | None = None
+        uno_view: UnoView | None = None
         if game.game_type == GameType.CONNECT4:
             board = connect4.board_from_payload(game.board) or connect4.empty_board()
         elif game.game_type == GameType.TIC_TAC_TOE:
@@ -2393,6 +2609,13 @@ class GameService:
                         DoodleRoundView(**entry) for entry in current["history"]
                     ],
                 )
+            elif state is not None and game.game_type == GameType.UNO:
+                current = uno.view_state(
+                    state, viewer_session_id=viewer_session_id
+                )
+                # The room view has no viewer, so its hand is empty. Live UNO
+                # frames are instead published to each user channel below.
+                uno_view = UnoView(**current)
         return GameView(
             game_id=game.id,
             game=game.game_type,
@@ -2411,7 +2634,138 @@ class GameService:
             two_lies=two_lies,
             never_have_i_ever=never_have_i_ever,
             guess_the_drawing=guess_the_drawing,
+            uno=uno_view,
         ).model_dump(mode="json")
+
+    async def _uno_action_game(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+    ) -> tuple[Game, dict, datetime]:
+        """Load an active UNO table and close an expired turn first.
+
+        A late action must not land on a turn the clock already nudged. The
+        timeout is applied here, broadcast to both private channels, and the
+        stale action becomes a retryable conflict.
+        """
+        self._assert_enabled()
+        await self._action_limit(session)
+        game = await self._participant_game(db, session, game_id, lock=True)
+        if game.game_type != GameType.UNO or game.status != GameStatus.ACTIVE:
+            raise self._unavailable()
+        state = self._state_or_none(game)
+        if state is None:
+            now = now_utc()
+            await self._abandon(game, db, reason="error", now=now)
+            raise self._unavailable()
+        now = now_utc()
+        if game.turn_deadline_at is not None and game.turn_deadline_at <= now:
+            completed = self._apply_uno_timeout(game, state, now)
+            await db.commit()
+            if completed:
+                await self._publish_uno(game, "game.result", reason="timeout")
+            else:
+                await self._publish_uno(game, "game.state")
+            raise AppError(
+                "GAME_TURN_ENDED",
+                "That turn has ended. The next one is ready.",
+                status_code=409,
+            )
+        return game, state, now
+
+    def _apply_uno_timeout(
+        self, game: Game, state: dict, now: datetime
+    ) -> bool:
+        """Resolve an expired vote or auto-draw a turn. Returns complete."""
+        phase = state.get("phase")
+        if phase == "mode_vote":
+            uno.resolve_mode_vote(state)
+            game.state = state
+            game.moves = 0
+            self._set_uno_turn(game, state, now)
+            return False
+        if phase == "playing":
+            ended = uno.apply_timeout(
+                state,
+                abandon_after=self._settings.uno_timeouts_before_abandon,
+            )
+            game.moves = int(state.get("turn_count") or 0)
+            if ended:
+                self._mark_uno_complete(game, state, now)
+                return True
+            game.state = state
+            self._set_uno_turn(game, state, now)
+            return False
+        return phase == "complete"
+
+    def _mark_uno_complete(
+        self, game: Game, state: dict, now: datetime
+    ) -> None:
+        """Scrub both hands and the play log, then close win or timeout."""
+        final = uno.scrub_state(state)
+        game.state = final
+        game.moves = int(final.get("turn_count") or 0)
+        winner = final.get("winner_session_id")
+        game.winner_session_id = uuid.UUID(str(winner)) if winner else None
+        game.status = GameStatus.WON if winner is not None else GameStatus.ABANDONED
+        game.ended_at = now
+        game.turn_session_id = None
+        game.turn_deadline_at = None
+
+    def _set_uno_turn(self, game: Game, state: dict, now: datetime) -> None:
+        """A playing state names its owner; the vote and completion do not."""
+        phase = state.get("phase")
+        if phase == "playing":
+            turn = state.get("turn_session_id")
+            game.turn_session_id = (
+                uuid.UUID(str(turn)) if turn is not None else None
+            )
+            game.turn_deadline_at = now + timedelta(
+                seconds=self._settings.uno_turn_seconds
+            )
+        elif phase == "mode_vote":
+            game.turn_session_id = None
+            game.turn_deadline_at = now + timedelta(
+                seconds=self._settings.uno_mode_vote_seconds
+            )
+        else:
+            game.turn_session_id = None
+            game.turn_deadline_at = None
+
+    async def _publish_uno(
+        self,
+        game: Game,
+        event: str,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        """Send each seat its own view; the room never receives a hand.
+
+        The same event name is used on both user channels so the client code
+        does not need a second handler. A reconnect rebuilds the same view from
+        the stored state.
+        """
+        if game.game_type != GameType.UNO:
+            return
+        for seat in (game.host_session_id, game.guest_session_id):
+            payload = self._view(game, viewer_session_id=seat)
+            if reason is not None:
+                payload["reason"] = reason
+            try:
+                await publish(
+                    self._redis, user_channel(seat), event, payload
+                )
+            except RedisError:
+                logger.warning(
+                    "uno event fan-out failed",
+                    exc_info=True,
+                    extra={
+                        "match_id": str(game.match_id),
+                        "session_id": str(seat),
+                        "event": event,
+                    },
+                )
 
     async def _publish(self, match_id: uuid.UUID, event: str, payload: dict) -> None:
         try:

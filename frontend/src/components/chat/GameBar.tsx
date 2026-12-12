@@ -4,6 +4,7 @@ import {
   Gamepad2,
   Heart,
   HelpCircle,
+  Layers2,
   ListChecks,
   Paintbrush,
   Pencil,
@@ -14,6 +15,7 @@ import type { GameNudge, GameView, TodMode } from "../../lib/types";
 import { NudgeButton, todToneLabel } from "./TruthOrDare";
 import { GameClock } from "./GameClock";
 import { nhieResultLabel, nhieToneLabel } from "./NeverHaveIEver";
+import { unoModeLabel } from "./Uno";
 
 function modeIcon(mode: TodMode) {
   return mode === "truth" ? (
@@ -64,6 +66,7 @@ export function GameBar({
     game?.game === "guess_the_drawing"
       ? game.guess_the_drawing ?? null
       : null;
+  const uno = game?.game === "uno" ? game.uno ?? null : null;
   const ttt = game?.game === "tic_tac_toe" ? game : null;
 
   useEffect(() => {
@@ -83,25 +86,31 @@ export function GameBar({
     nhie?.round,
     doodle?.phase,
     doodle?.round,
+    uno?.phase,
+    uno?.turn_session_id,
+    uno?.hand_count,
+    uno?.top_card?.id,
     error,
   ]);
 
   if (!game) return null;
 
   const isMine = game.host_session_id === selfId;
-  const title = tod
-    ? "Truth or Dare"
-    : rgf
-      ? "Red Flag / Green Flag"
-      : tl
-        ? "One Truth, Two Lies"
-        : nhie
-          ? "Never Have I Ever"
-          : doodle
-            ? "Guess the Drawing"
-            : ttt
-              ? "Tic Tac Toe"
-              : "Connect 4";
+  const title = uno
+    ? "UNO"
+    : tod
+      ? "Truth or Dare"
+      : rgf
+        ? "Red Flag / Green Flag"
+        : tl
+          ? "One Truth, Two Lies"
+          : nhie
+            ? "Never Have I Ever"
+            : doodle
+              ? "Guess the Drawing"
+              : ttt
+                ? "Tic Tac Toe"
+                : "Connect 4";
   const tone = tod
     ? todToneLabel(tod.tone)
     : nhie
@@ -248,10 +257,48 @@ export function GameBar({
     );
   }
 
+  if (
+    uno &&
+    (uno.phase === "complete" ||
+      game.status === "won" ||
+      game.status === "abandoned")
+  ) {
+    const opponentId =
+      game.host_session_id === selfId
+        ? game.guest_session_id
+        : game.host_session_id;
+    const mine = selfId ? uno.cards_left[selfId] ?? 0 : 0;
+    const theirs = uno.cards_left[opponentId] ?? 0;
+    const headline =
+      uno.winner_session_id === null
+        ? uno.end_reason === "timeout"
+          ? "timed out"
+          : "table closed"
+        : uno.winner_session_id === selfId
+          ? "you won"
+          : `${partnerName} won`;
+    return (
+      <div className="game-invite is-active is-complete" role="status">
+        <Layers2 size={15} aria-hidden />
+        <span className="game-invite-copy">
+          UNO · {headline} · {unoModeLabel(uno.mode)} · you {mine} ·{" "}
+          <strong>{partnerName}</strong> {theirs}
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            View recap
+          </button>
+        </span>
+      </div>
+    );
+  }
+
   if (game.status === "invited") {
     return (
       <div className="game-invite" role="status">
-        {tod ? (
+        {uno ? (
+          <Layers2 size={15} aria-hidden />
+        ) : tod ? (
           <Sparkles size={15} aria-hidden />
         ) : rgf ? (
           <Flag size={15} aria-hidden />
@@ -386,6 +433,90 @@ export function GameBar({
         <span className="game-invite-actions">
           <button type="button" className="btn btn-primary btn-sm" onClick={onOpen}>
             {amArtist ? "Open canvas" : "Guess now"}
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={Boolean(pending)}
+            onClick={() => act("leave", () => onLeave(game.game_id))}
+          >
+            End
+          </button>
+        </span>
+        {errorLine}
+      </div>
+    );
+  }
+
+  if (uno) {
+    const myTurn = uno.turn_session_id === selfId;
+    if (uno.phase === "mode_vote") {
+      const myVote =
+        uno.votes.find((vote) => vote.session_id === selfId)?.mode ?? null;
+      return (
+        <div className="game-invite is-active" role="status">
+          <Layers2 size={15} aria-hidden />
+          <span className="game-invite-copy">
+            UNO · mode vote ·{" "}
+            {myVote
+              ? `you picked ${unoModeLabel(myVote)}`
+              : "pick Basic or Stacking"}
+            <span className="game-bar-nudge">
+              {" "}
+              · <GameClock deadline={game.turn_deadline_at} urgentBelow={5} />
+            </span>
+          </span>
+          <span className="game-invite-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpen}
+            >
+              Vote now
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={Boolean(pending)}
+              onClick={() => act("leave", () => onLeave(game.game_id))}
+            >
+              End
+            </button>
+          </span>
+          {errorLine}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className={`game-invite is-active is-prompt${myTurn ? "" : " is-waiting"}`}
+        role="status"
+      >
+        <Layers2 size={15} aria-hidden />
+        <span className="game-invite-copy">
+          <span className="game-bar-kicker">
+            {myTurn ? "Your turn" : `${partnerName}'s turn`} ·{" "}
+            {unoModeLabel(uno.mode)}
+            <span className="game-bar-nudge">
+              {" "}
+              · <GameClock deadline={game.turn_deadline_at} urgentBelow={10} />
+            </span>
+          </span>
+          <span className="game-bar-prompt">
+            {uno.pending_draw > 0 ? `+${uno.pending_draw} on the pile · ` : ""}
+            your hand {uno.hand_count} · <strong>{partnerName}</strong>{" "}
+            {uno.opponent_hand_count}
+            {uno.hand_count === 1 ? " · UNO" : ""}
+          </span>
+        </span>
+        <span className="game-invite-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={onOpen}
+          >
+            {myTurn ? "Open table" : "View table"}
           </button>
           <button
             type="button"

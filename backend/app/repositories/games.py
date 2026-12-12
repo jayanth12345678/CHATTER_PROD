@@ -124,6 +124,7 @@ class GameRepository:
                                 GameType.TWO_LIES,
                                 GameType.NEVER_HAVE_I_EVER,
                                 GameType.GUESS_THE_DRAWING,
+                                GameType.UNO,
                             ]
                         ),
                         None,

@@ -36,6 +36,7 @@ import type {
   TodFormat,
   TodMode,
   TodTone,
+  UnoMode,
   VibeVerdict,
 } from "../lib/types";
 import { api, messageFor } from "../lib/api";
@@ -1183,6 +1184,42 @@ export function useChatSocket({
     [sendFrame],
   );
 
+  const unoMode = useCallback(
+    (gameId: string, mode: UnoMode) => {
+      setGameError(null);
+      return sendFrame("game.uno.mode", { game_id: gameId, mode });
+    },
+    [sendFrame],
+  );
+
+  const unoPlay = useCallback(
+    (gameId: string, cardId: string, color?: string) => {
+      setGameError(null);
+      return sendFrame("game.uno.play", {
+        game_id: gameId,
+        card_id: cardId,
+        ...(color ? { color } : {}),
+      });
+    },
+    [sendFrame],
+  );
+
+  const unoDraw = useCallback(
+    (gameId: string) => {
+      setGameError(null);
+      return sendFrame("game.uno.draw", { game_id: gameId });
+    },
+    [sendFrame],
+  );
+
+  const unoPass = useCallback(
+    (gameId: string) => {
+      setGameError(null);
+      return sendFrame("game.uno.pass", { game_id: gameId });
+    },
+    [sendFrame],
+  );
+
   const nudgeGame = useCallback(
     (gameId: string) => {
       setGameError(null);
@@ -1343,6 +1380,10 @@ export function useChatSocket({
     chooseCard,
     answerPrompt,
     passRound,
+    unoMode,
+    unoPlay,
+    unoDraw,
+    unoPass,
     nudgeGame,
     leaveGame,
     clearGameError,

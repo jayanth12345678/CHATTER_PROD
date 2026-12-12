@@ -530,6 +530,10 @@ function ChatRoom({
                   onChooseCard={socket.chooseCard}
                   onAnswer={socket.answerPrompt}
                   onPass={socket.passRound}
+                  onUnoMode={socket.unoMode}
+                  onUnoPlay={socket.unoPlay}
+                  onUnoDraw={socket.unoDraw}
+                  onUnoPass={socket.unoPass}
                   onNudgeGame={socket.nudgeGame}
                   onLeaveGame={socket.leaveGame}
                   onClearGameError={socket.clearGameError}

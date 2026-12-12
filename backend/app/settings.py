@@ -150,6 +150,13 @@ class Settings(BaseSettings):
     doodle_stroke_rate_limit: int = Field(default=1800, ge=120, le=6000)
     doodle_stroke_rate_window_seconds: int = Field(default=60, ge=10, le=300)
 
+    # UNO. The guest's accept opens a short classic/stacking vote; a turn is
+    # long enough to read a hand, and repeated timeouts close an abandoned
+    # table instead of letting the sweep churn on it forever.
+    uno_mode_vote_seconds: int = Field(default=10, ge=5, le=30)
+    uno_turn_seconds: int = Field(default=60, ge=20, le=180)
+    uno_timeouts_before_abandon: int = Field(default=4, ge=2, le=12)
+
     maintenance_interval_seconds: int = Field(default=60, ge=1, le=300)
 
     # Retention. The API runs the job once per UTC day at the configured hour;

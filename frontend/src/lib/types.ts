@@ -168,7 +168,8 @@ export type GameType =
   | "red_green_flag"
   | "two_lies"
   | "never_have_i_ever"
-  | "guess_the_drawing";
+  | "guess_the_drawing"
+  | "uno";
 
 export type GameStatus =
   | "invited"
@@ -438,6 +439,70 @@ export interface DoodleWordEvent {
   category: string;
 }
 
+export type UnoColor = "red" | "yellow" | "green" | "blue";
+export type UnoMode = "basic" | "stacking";
+export type UnoPhase = "mode_vote" | "playing" | "complete";
+export type UnoKind =
+  | "number"
+  | "skip"
+  | "reverse"
+  | "draw_two"
+  | "wild"
+  | "wild_draw_four";
+export type UnoEndReason = "won" | "timeout";
+export type UnoHistoryKind =
+  | "play"
+  | "draw"
+  | "draw_pass"
+  | "take_draw"
+  | "pass"
+  | "timeout";
+
+export interface UnoCard {
+  id: string;
+  color: UnoColor | null;
+  kind: UnoKind;
+  value: number | null;
+}
+
+export interface UnoVote {
+  session_id: string;
+  mode: UnoMode;
+}
+
+export interface UnoHistoryEntry {
+  by: string;
+  kind: UnoHistoryKind;
+  card: UnoCard | null;
+  color: UnoColor | null;
+  pending_draw: number;
+}
+
+export interface UnoView {
+  mode: UnoMode | null;
+  phase: UnoPhase;
+  votes: UnoVote[];
+  mode_reason: "agreed" | "first_vote" | "only_vote" | "default" | null;
+  hand: UnoCard[];
+  hand_count: number;
+  opponent_hand_count: number;
+  top_card: UnoCard | null;
+  active_color: UnoColor | null;
+  draw_pile_count: number;
+  discard_count: number;
+  turn_session_id: string | null;
+  pending_draw: number;
+  pending_kind: "draw_two" | "wild_draw_four" | null;
+  drawn_card_id: string | null;
+  can_draw: boolean;
+  can_pass: boolean;
+  playable_card_ids: string[];
+  winner_session_id: string | null;
+  end_reason: UnoEndReason | null;
+  cards_left: Record<string, number>;
+  history: UnoHistoryEntry[];
+}
+
 export interface GameView {
   game_id: string;
   game: GameType;
@@ -456,6 +521,7 @@ export interface GameView {
   two_lies?: TwoLiesView | null;
   never_have_i_ever?: NeverHaveIEverView | null;
   guess_the_drawing?: GuessTheDrawingView | null;
+  uno?: UnoView | null;
 }
 
 export interface GameResultPayload extends GameView {
