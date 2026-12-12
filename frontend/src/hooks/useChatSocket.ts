@@ -929,6 +929,25 @@ export function useChatSocket({
     [sendFrame],
   );
 
+  const writeStatements = useCallback(
+    (gameId: string, statements: string[]) => {
+      setGameError(null);
+      return sendFrame("game.write", { game_id: gameId, statements });
+    },
+    [sendFrame],
+  );
+
+  const guessStatement = useCallback(
+    (gameId: string, statementId: string) => {
+      setGameError(null);
+      return sendFrame("game.guess", {
+        game_id: gameId,
+        statement_id: statementId,
+      });
+    },
+    [sendFrame],
+  );
+
   const chooseCard = useCallback(
     (
       gameId: string,
@@ -1102,6 +1121,8 @@ export function useChatSocket({
     voteFormat,
     resolveVote,
     submitFlag,
+    writeStatements,
+    guessStatement,
     chooseCard,
     answerPrompt,
     passRound,

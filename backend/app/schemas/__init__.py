@@ -1,7 +1,7 @@
 """Pydantic contracts for legal pages, sessions, presence, and WebSocket frames."""
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -510,6 +510,61 @@ class RedGreenFlagView(BaseModel):
     results: list[RgfResult]
 
 
+TwoLiesPhase = Literal["writing", "guessing", "reveal", "complete"]
+TwoLiesRoundStatus = Literal["scored", "missed"]
+
+
+class TwoLiesTopic(BaseModel):
+    """The curated round topic both people write about."""
+
+    id: str = Field(min_length=1, max_length=20)
+    text: str = Field(min_length=1, max_length=120)
+
+
+class TwoLiesStatement(BaseModel):
+    """One shuffled statement. The id carries no truth-position information."""
+
+    id: str = Field(min_length=2, max_length=2)
+    text: str = Field(min_length=2, max_length=90)
+
+
+class TwoLiesSet(BaseModel):
+    """One person's three statements. truth_id is null until the reveal."""
+
+    author_session_id: UUID
+    statements: list[TwoLiesStatement] = Field(min_length=3, max_length=3)
+    truth_id: str | None = Field(default=None, min_length=2, max_length=2)
+
+
+class TwoLiesGuess(BaseModel):
+    session_id: UUID
+    statement_id: str = Field(min_length=2, max_length=2)
+    correct: bool
+
+
+class TwoLiesRound(BaseModel):
+    round: int = Field(ge=1, le=7)
+    host_correct: bool
+    guest_correct: bool
+    status: TwoLiesRoundStatus
+
+
+class TwoLiesView(BaseModel):
+    """The shared view never carries statement text before both sets are in."""
+
+    round: int = Field(ge=1, le=7)
+    max_rounds: int = Field(ge=1, le=7)
+    phase: TwoLiesPhase
+    topic: TwoLiesTopic | None
+    submitted_session_ids: list[UUID]
+    sets: list[TwoLiesSet]
+    guessed_session_ids: list[UUID]
+    guesses: list[TwoLiesGuess]
+    host_score: int = Field(ge=0, le=7)
+    guest_score: int = Field(ge=0, le=7)
+    history: list[TwoLiesRound]
+
+
 class GameInvitePayload(BaseModel):
     game: GameType = GameType.CONNECT4
     tone: TodTone | None = None
@@ -551,6 +606,22 @@ class GameFlagPayload(BaseModel):
     choice: RgfChoice
 
 
+class GameWritePayload(BaseModel):
+    """Exactly three statements: the writer's truth first, then two lies."""
+
+    game_id: UUID
+    statements: list[Annotated[str, Field(max_length=200)]] = Field(
+        min_length=3, max_length=3
+    )
+
+
+class GameGuessPayload(BaseModel):
+    """One guess at which shuffled statement is the partner's truth."""
+
+    game_id: UUID
+    statement_id: str = Field(pattern=r"^s[1-3]$")
+
+
 class GameChoosePayload(BaseModel):
     """A dealt card id or a short custom prompt, never both."""
 
@@ -574,7 +645,8 @@ class GameAnswerPayload(BaseModel):
 
 class GameView(BaseModel):
     """Authoritative game state. Connect 4 uses `board`; Truth or Dare uses
-    `truth_or_dare`; Red Flag / Green Flag uses `red_green_flag`."""
+    `truth_or_dare`; Red Flag / Green Flag uses `red_green_flag`; One Truth,
+    Two Lies uses `two_lies`."""
 
     game_id: UUID
     game: GameType
@@ -590,6 +662,7 @@ class GameView(BaseModel):
     ended_at: datetime | None
     truth_or_dare: TruthOrDareView | None = None
     red_green_flag: RedGreenFlagView | None = None
+    two_lies: TwoLiesView | None = None
 
 
 class ModerationReportView(BaseModel):
@@ -664,6 +737,8 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "game.move": GameMovePayload,
     "game.vote": GameVotePayload,
     "game.flag": GameFlagPayload,
+    "game.write": GameWritePayload,
+    "game.guess": GameGuessPayload,
     "game.resolve": GameIdPayload,
     "game.draw": GameDrawPayload,
     "game.choose": GameChoosePayload,
@@ -688,6 +763,8 @@ ACKED_EVENTS = frozenset(
         "game.move",
         "game.vote",
         "game.flag",
+        "game.write",
+        "game.guess",
         "game.resolve",
         "game.draw",
         "game.choose",

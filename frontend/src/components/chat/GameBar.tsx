@@ -1,4 +1,11 @@
-import { Flag, Flame, Gamepad2, HelpCircle, Sparkles } from "lucide-react";
+import {
+  Flag,
+  Flame,
+  Gamepad2,
+  HelpCircle,
+  ListChecks,
+  Sparkles,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import type { GameNudge, GameView, TodMode } from "../../lib/types";
 import { NudgeButton, todToneLabel } from "./TruthOrDare";
@@ -45,6 +52,7 @@ export function GameBar({
   const tod = game?.game === "truth_or_dare" ? game.truth_or_dare ?? null : null;
   const rgf =
     game?.game === "red_green_flag" ? game.red_green_flag ?? null : null;
+  const tl = game?.game === "two_lies" ? game.two_lies ?? null : null;
 
   useEffect(() => {
     setPending(null);
@@ -56,6 +64,8 @@ export function GameBar({
     tod?.round_mode,
     rgf?.phase,
     rgf?.round,
+    tl?.phase,
+    tl?.round,
     error,
   ]);
 
@@ -66,7 +76,9 @@ export function GameBar({
     ? "Truth or Dare"
     : rgf
       ? "Red Flag / Green Flag"
-      : "Connect 4";
+      : tl
+        ? "One Truth, Two Lies"
+        : "Connect 4";
   const tone = tod ? todToneLabel(tod.tone) : null;
   const receivedNudge =
     nudge?.gameId === game.game_id && nudge.bySessionId !== selfId;
@@ -126,6 +138,25 @@ export function GameBar({
     );
   }
 
+  if (tl && (game.status === "completed" || tl.phase === "complete")) {
+    const mine = isMine ? tl.host_score : tl.guest_score;
+    const theirs = isMine ? tl.guest_score : tl.host_score;
+    return (
+      <div className="game-invite is-active is-complete" role="status">
+        <ListChecks size={15} aria-hidden />
+        <span className="game-invite-copy">
+          One Truth, Two Lies · you {mine} · <strong>{partnerName}</strong>{" "}
+          {theirs} of {tl.max_rounds}
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            View recap
+          </button>
+        </span>
+      </div>
+    );
+  }
+
   if (game.status === "invited") {
     return (
       <div className="game-invite" role="status">
@@ -133,6 +164,8 @@ export function GameBar({
           <Sparkles size={15} aria-hidden />
         ) : rgf ? (
           <Flag size={15} aria-hidden />
+        ) : tl ? (
+          <ListChecks size={15} aria-hidden />
         ) : (
           <Gamepad2 size={15} aria-hidden />
         )}
@@ -188,7 +221,7 @@ export function GameBar({
 
   if (game.status !== "active") return null;
 
-  if (!tod && !rgf) {
+  if (!tod && !rgf && !tl) {
     return (
       <div className="game-invite is-active" role="status">
         <Gamepad2 size={15} aria-hidden />
@@ -287,6 +320,137 @@ export function GameBar({
         <span className="game-invite-actions">
           <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
             Open game
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={Boolean(pending)}
+            onClick={() => act("leave", () => onLeave(game.game_id))}
+          >
+            End
+          </button>
+        </span>
+        {errorLine}
+      </div>
+    );
+  }
+
+  if (tl) {
+    const roundLabel = `Round ${Math.min(tl.round, tl.max_rounds)} of ${tl.max_rounds}`;
+    const mySubmitted = Boolean(
+      selfId && tl.submitted_session_ids.includes(selfId),
+    );
+    const theirSubmitted = tl.submitted_session_ids.some(
+      (sessionId) => sessionId !== selfId,
+    );
+    const myGuessed = Boolean(selfId && tl.guessed_session_ids.includes(selfId));
+    const mine = isMine ? tl.host_score : tl.guest_score;
+    const theirs = isMine ? tl.guest_score : tl.host_score;
+
+    if (tl.phase === "writing") {
+      return (
+        <div className="game-invite is-active" role="status">
+          <ListChecks size={15} aria-hidden />
+          <span className="game-invite-copy">
+            <span className="game-bar-kicker">
+              {mySubmitted
+                ? "Your three are in"
+                : theirSubmitted
+                  ? `${partnerName} is in · your turn to write`
+                  : "One truth, two lies"}{" "}
+              · {roundLabel}
+              <span className="game-bar-nudge">
+                {" "}
+                · <GameClock deadline={game.turn_deadline_at} urgentBelow={15} />
+              </span>
+            </span>
+            <span className="game-bar-prompt">
+              {mySubmitted
+                ? `Waiting for ${partnerName}'s three.`
+                : tl.topic
+                  ? `Write three things about ${tl.topic.text}.`
+                  : "Write three short statements."}
+            </span>
+          </span>
+          <span className="game-invite-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpen}
+            >
+              {mySubmitted ? "View your three" : "Write three"}
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={Boolean(pending)}
+              onClick={() => act("leave", () => onLeave(game.game_id))}
+            >
+              End
+            </button>
+          </span>
+          {errorLine}
+        </div>
+      );
+    }
+
+    if (tl.phase === "guessing") {
+      return (
+        <div className="game-invite is-active is-prompt" role="status">
+          <ListChecks size={15} aria-hidden />
+          <span className="game-invite-copy">
+            <span className="game-bar-kicker">
+              {myGuessed
+                ? "Your guess is locked"
+                : `One of ${partnerName}'s three is true`}{" "}
+              · {roundLabel}
+              <span className="game-bar-nudge">
+                {" "}
+                · <GameClock deadline={game.turn_deadline_at} urgentBelow={8} />
+              </span>
+            </span>
+            <span className="game-bar-prompt">
+              {myGuessed
+                ? "Waiting for their guess."
+                : "Pick the one you think is true. One guess only."}
+            </span>
+          </span>
+          <span className="game-invite-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpen}
+            >
+              {myGuessed ? "View the round" : "Guess in panel"}
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={Boolean(pending)}
+              onClick={() => act("leave", () => onLeave(game.game_id))}
+            >
+              End
+            </button>
+          </span>
+          {errorLine}
+        </div>
+      );
+    }
+
+    return (
+      <div className="game-invite is-active" role="status">
+        <ListChecks size={15} aria-hidden />
+        <span className="game-invite-copy">
+          One Truth, Two Lies · {roundLabel} · you {mine} ·{" "}
+          <strong>{partnerName}</strong> {theirs}
+          <span className="game-bar-nudge">
+            {" "}
+            · <GameClock deadline={game.turn_deadline_at} urgentBelow={4} />
+          </span>
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            See the reveal
           </button>
           <button
             type="button"

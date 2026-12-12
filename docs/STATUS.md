@@ -28,12 +28,13 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Connect 4 | ✅ v1 | server-authoritative board, invite/accept/decline/move/leave, reconnect, turn timer, match-bound |
 | Truth or Dare | ✅ v2 | 5-second custom/curated vote, taker chooses truth/dare, alternating giver/taker prompts, in-panel Q&A, 72-card deck, auto-erase on end |
 | Red Flag / Green Flag | ✅ v1 | 6 statements × 10 s, private simultaneous red/green call, hidden-answer presence, match % at the end, auto-erase |
+| One Truth, Two Lies | ✅ v1 | 5 rounds, truth/lie/lie writing, server shuffle, hidden truth, one guess each, endless-score recap, auto-erase |
 | Moderation dashboard | ✅ v1 | internal Basic auth + CSRF, evidence snapshots, resolve/ban, audit trail, CLI fallback |
 | Turnstile bot check | ✅ | optional locally, mandatory in production; public site key via `/v1/config` |
 | Kill switches | ✅ | chat, matching, connections, games; safety actions never gated |
 | Observability | ✅ | `/health/*`, `/status`, token-protected `/metrics`, JSON logs, optional Sentry |
 | Backup / restore | ✅ | `ops/backup.ps1`, `ops/restore-drill.ps1`, verified drill |
-| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare v2/Red Flag Green Flag/report/end; CI job configured |
+| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare v2/Red Flag Green Flag/One Truth Two Lies/report/end; CI job configured |
 | Load test | ✅ | documented local breaking point at 500–600 sockets |
 | Daily retention | ✅ | in-process daily sweep + manual CLI/dry run |
 | Campus/city launch seed | 📋 | operational checklist in `docs/RUNBOOK.md`; real invited people only |
@@ -43,6 +44,62 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — One Truth, Two Lies
+
+**Goal:** a five-round in-chat game where both people write one truth and two
+lies about the same topic, then get one guess at the partner's truth.
+
+**What shipped:**
+
+- **Five rounds, one shared topic per round.** `backend/app/games/two_lies.py`
+  owns the curated non-sensitive topic deck (food, habits, small talents),
+  the truth/lie/lie contract, shuffle, message validation, timeout transitions
+  and the final scrub. The first box is the writer's truth; the other two are
+  lies. The server shuffles the three before the partner sees them.
+- **Simultaneous writing.** Both people get 90 seconds to fill three boxes.
+  Empty, duplicate, overlong, newline, link, handle, email and phone inputs are
+  rejected on the client and again on the server. Empty boxes cannot be
+  submitted; the partner sees only `submitted_session_ids`, never the writer's
+  text before both sets are in.
+- **One hidden guess each.** When both sets are in, the server exposes both
+  shuffled sets with `truth_id: null` and a 30-second guess window. Each person
+  may guess once; repeating the same guess is idempotent, changing it is
+  rejected. The partner sees only `guessed_session_ids` until both guesses are
+  in. A timeout scores the guesses already stored; a missing guess is wrong.
+- **Reveal and scoreline.** Both truth ids, both guesses and the per-round
+  correctness history appear only at the reveal for 7 seconds, then the next
+  topic deals automatically. One point per correct guess. Completion publishes
+  the shared scoreline and round history.
+- **Timeouts never freeze the chat.** A writing timeout records a missed round
+  and drops partial text; a guessing timeout scores what is stored; a reveal
+  timeout advances. Clients make one safe `game.resolve` call at the deadline
+  and the maintenance sweep is the fallback.
+- **Quiet UI.** One chat-menu entry, a compact phase-aware strip (write, guess,
+  reveal, recap) and a modal that holds the topic, three labelled boxes, one
+  guess, the reveal and the final score. Report/block stay in the chat menu;
+  `End game` is always reachable.
+- **Ephemeral by design.** Completion, leave, decline, invite expiry, an error
+  or ending the conversation scrubs the topic, both sets, guesses and seats
+  from `games.state`. Only the scoreline, round history and round count remain.
+  The game is unranked and never changes rating or Spark eligibility.
+- **Events and env.** New `game.write` and `game.guess`; the existing invite/
+  accept/decline/leave/state/result lifecycle is unchanged. `TWO_LIES_ROUNDS=5`
+  (3–7), `TWO_LIES_WRITE_SECONDS=90` (30–180), `TWO_LIES_GUESS_SECONDS=30`
+  (10–60), `TWO_LIES_REVEAL_SECONDS=7` (3–15). No migration: `games.state` and
+  the non-native `gametype` VARCHAR already exist.
+
+**Verified locally (2026-12-12):**
+
+- `ruff check app tests scripts` clean.
+- Full backend suite: **206 passed in 160 s** against real Postgres `5434` +
+  Redis `6380` (24 pure Two Lies rules tests, 5 realtime Two Lies tests).
+- `npm run build` passes.
+- Playwright two-browser E2E: **1 passed (51.7 s)**, now covering the invite,
+  empty-box guard, hidden set, hidden guess presence, three rounds, the erased
+  recap and the recap strip.
 
 ---
 

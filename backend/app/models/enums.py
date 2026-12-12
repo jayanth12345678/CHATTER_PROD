@@ -33,6 +33,7 @@ class GameType(StrEnum):
     CONNECT4 = "connect4"
     TRUTH_OR_DARE = "truth_or_dare"
     RED_GREEN_FLAG = "red_green_flag"
+    TWO_LIES = "two_lies"
 
 
 class GameStatus(StrEnum):
@@ -40,7 +41,8 @@ class GameStatus(StrEnum):
 
     `invited` is one-sided until the partner accepts. `declined` and `abandoned`
     end a board without touching the conversation or the rating. `completed`
-    closes a cooperative game (Truth or Dare) that reached its last round.
+    closes a cooperative game (Truth or Dare, Red Flag / Green Flag and One
+    Truth, Two Lies) that reached its last round.
     """
 
     INVITED = "invited"

@@ -258,6 +258,79 @@ test("two anonymous people match, chat, play, and end safely", async ({
 
     await rgfB.getByRole("button", { name: "Close", exact: true }).click();
 
+    // One Truth, Two Lies: both people write three statements at the same
+    // time, the partner's set stays hidden until both are in, and each round
+    // gives one guess at the other person's truth.
+    await a.getByRole("button", { name: "Chat options" }).click();
+    await a
+      .getByRole("menuitem", { name: "Play One Truth, Two Lies" })
+      .click();
+    await expect(
+      a.getByText(/One Truth, Two Lies invite sent\. Waiting for/),
+    ).toBeVisible();
+    await expect(
+      b.getByText(`${nameA} invited you to One Truth, Two Lies.`),
+    ).toBeVisible();
+    await b.getByRole("button", { name: "Accept" }).click();
+
+    const tlA = a.getByRole("dialog", {
+      name: `One Truth, Two Lies with ${nameB}`,
+    });
+    const tlB = b.getByRole("dialog", {
+      name: `One Truth, Two Lies with ${nameA}`,
+    });
+    await expect(tlA).toBeVisible();
+    await expect(tlB).toBeVisible();
+
+    const writeRound = async (round: number, truth: string, lieOne: string, lieTwo: string) => {
+      await expect(tlA.getByText(`Round ${round} / 3`)).toBeVisible();
+      await expect(tlB.getByText(`Round ${round} / 3`)).toBeVisible();
+      // Empty boxes cannot be sent; the button stays disabled until all three
+      // inputs have content.
+      const submitA = tlA.getByRole("button", { name: "Lock in my three" });
+      await expect(submitA).toBeDisabled();
+      await tlA.getByLabel("Statement 1: truth").fill(truth);
+      await tlA.getByLabel("Statement 2: lie").fill(lieOne);
+      await tlA.getByLabel("Statement 3: lie").fill(lieTwo);
+      await expect(submitA).toBeEnabled();
+      await submitA.click();
+      await expect(tlA.getByText("Your three are in.")).toBeVisible();
+      // B only learns that the set arrived, never any of its text.
+      await expect(tlB.getByText(`${nameA} is in`)).toBeVisible();
+      await expect(tlB.getByText(truth)).toHaveCount(0);
+
+      await tlB.getByLabel("Statement 1: truth").fill(`b truth ${round}`);
+      await tlB.getByLabel("Statement 2: lie").fill(`b lie one ${round}`);
+      await tlB.getByLabel("Statement 3: lie").fill(`b lie two ${round}`);
+      await tlB.getByRole("button", { name: "Lock in my three" }).click();
+
+      await expect(tlA.getByText("One of these is true. You get one guess.")).toBeVisible();
+      await expect(tlB.getByText("One of these is true. You get one guess.")).toBeVisible();
+      await tlA.locator(".tl-guess").first().click();
+      await tlA.getByRole("button", { name: "Lock my guess" }).click();
+      // B sees that a guess arrived, never which statement it was.
+      await expect(tlB.getByText(`${nameA}: locked in`)).toBeVisible();
+      await tlB.locator(".tl-guess").first().click();
+      await tlB.getByRole("button", { name: "Lock my guess" }).click();
+    };
+
+    await writeRound(1, "I can juggle", "I hate tea", "I own a goat");
+    await writeRound(2, "I speak Dutch", "I broke a piano", "I met a goat");
+    await writeRound(3, "I collect stamps", "I ran a marathon", "I own a boat");
+
+    await expect(tlA.getByText("Final score")).toBeVisible();
+    await expect(tlB.getByText("out of 3")).toBeVisible();
+    // The recap keeps the scoreline only; the statements are erased.
+    await expect(tlA.getByText("I can juggle")).toHaveCount(0);
+    await expect(tlA.getByText("I speak Dutch")).toHaveCount(0);
+
+    await tlA.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(tlA).toHaveCount(0);
+    await a.getByRole("button", { name: "View recap" }).click();
+    await expect(tlA.getByText("Final score")).toBeVisible();
+    await tlA.getByRole("button", { name: "Close", exact: true }).click();
+    await tlB.getByRole("button", { name: "Close", exact: true }).click();
+
     // Ending is explicit and both people see the same result.
     await b.getByRole("button", { name: "Chat options" }).click();
     await b.getByRole("menuitem", { name: "End chat" }).click();

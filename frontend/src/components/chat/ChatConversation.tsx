@@ -6,6 +6,7 @@ import {
   Gamepad2,
   Grid3x3,
   Link2,
+  ListChecks,
   MoreHorizontal,
   ShieldCheck,
   Sparkles,
@@ -37,6 +38,7 @@ import { GameBar } from "./GameBar";
 import { IcebreakerDeck } from "./IcebreakerDeck";
 import { PresenceNotice } from "./PresenceNotice";
 import { RedGreenFlagDialog } from "./RedGreenFlag";
+import { TwoLiesDialog } from "./TwoLies";
 import {
   TruthOrDareDialog,
   TodToneDialog,
@@ -73,6 +75,8 @@ export function ChatConversation({
   onVoteFormat,
   onResolveVote,
   onFlag,
+  onWrite,
+  onGuess,
   onDrawCard,
   onChooseCard,
   onAnswer,
@@ -108,6 +112,8 @@ export function ChatConversation({
   onVoteFormat: (gameId: string, format: TodFormat) => boolean;
   onResolveVote: (gameId: string) => boolean;
   onFlag: (gameId: string, choice: RgfChoice) => boolean;
+  onWrite: (gameId: string, statements: string[]) => boolean;
+  onGuess: (gameId: string, statementId: string) => boolean;
   onDrawCard: (gameId: string, mode: TodMode) => boolean;
   onChooseCard: (gameId: string, choice: TodChoice) => boolean;
   onAnswer: (gameId: string, text: string) => boolean;
@@ -133,6 +139,8 @@ export function ChatConversation({
     liveGame?.game === "red_green_flag"
       ? liveGame.red_green_flag ?? null
       : null;
+  const liveTwoLies =
+    liveGame?.game === "two_lies" ? liveGame.two_lies ?? null : null;
   const openBoard = Boolean(liveGame && liveGame.status === "active");
   const gameOpenable = Boolean(
     liveGame && (liveGame.status === "invited" || liveGame.status === "active"),
@@ -146,9 +154,13 @@ export function ChatConversation({
         ? liveGame.status === "invited"
           ? "Red Flag / Green Flag invite"
           : "Open Red Flag / Green Flag"
-        : liveGame?.status === "invited"
-          ? "Connect 4 invite"
-          : "Open Connect 4";
+        : liveGame?.game === "two_lies"
+          ? liveGame.status === "invited"
+            ? "One Truth, Two Lies invite"
+            : "Open One Truth, Two Lies"
+          : liveGame?.status === "invited"
+            ? "Connect 4 invite"
+            : "Open Connect 4";
 
   useEffect(() => {
     // Accepting the invite publishes game.started for both people; opening the
@@ -162,11 +174,19 @@ export function ChatConversation({
     // or a timeout must close the panel, not shove it back over the chat.
     if (
       liveGame?.status === "completed" &&
-      (liveTod?.phase === "complete" || liveRgf?.phase === "complete")
+      (liveTod?.phase === "complete" ||
+        liveRgf?.phase === "complete" ||
+        liveTwoLies?.phase === "complete")
     ) {
       setGameOpen(true);
     }
-  }, [game?.game_id, liveGame?.status, liveTod?.phase, liveRgf?.phase]);
+  }, [
+    game?.game_id,
+    liveGame?.status,
+    liveTod?.phase,
+    liveRgf?.phase,
+    liveTwoLies?.phase,
+  ]);
 
   const openCurrentGame = () => {
     setMenuOpen(false);
@@ -193,6 +213,13 @@ export function ChatConversation({
     onClearGameError();
     setGameOpen(false);
     onInviteGame("red_green_flag");
+  };
+
+  const startTwoLies = () => {
+    setMenuOpen(false);
+    onClearGameError();
+    setGameOpen(false);
+    onInviteGame("two_lies");
   };
 
   useEffect(() => {
@@ -362,6 +389,8 @@ export function ChatConversation({
                         <Sparkles size={15} aria-hidden />
                       ) : liveGame?.game === "red_green_flag" ? (
                         <Flag size={15} aria-hidden />
+                      ) : liveGame?.game === "two_lies" ? (
+                        <ListChecks size={15} aria-hidden />
                       ) : (
                         <Gamepad2 size={15} aria-hidden />
                       )}
@@ -392,6 +421,14 @@ export function ChatConversation({
                       >
                         <Flag size={15} aria-hidden />
                         Play Red Flag / Green Flag
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={startTwoLies}
+                      >
+                        <ListChecks size={15} aria-hidden />
+                        Play One Truth, Two Lies
                       </button>
                     </>
                   )
@@ -647,8 +684,43 @@ export function ChatConversation({
             }}
           />
 
+          <TwoLiesDialog
+            open={gameOpen && liveGame?.game === "two_lies"}
+            game={liveGame?.game === "two_lies" ? liveGame : null}
+            result={gameResult}
+            selfId={selfId}
+            partnerName={match.partner.display_name}
+            error={gameError}
+            onWrite={(gameId, statements) => onWrite(gameId, statements)}
+            onGuess={(gameId, statementId) => onGuess(gameId, statementId)}
+            onResolve={(gameId) => onResolveVote(gameId)}
+            onAccept={(gameId) => {
+              const sent = onAcceptGame(gameId);
+              if (sent) setGameOpen(true);
+              return sent;
+            }}
+            onDecline={(gameId) => {
+              const sent = onDeclineGame(gameId);
+              setGameOpen(false);
+              return sent;
+            }}
+            onLeave={(gameId) => {
+              if (onLeaveGame(gameId)) {
+                setGameOpen(false);
+                return true;
+              }
+              return false;
+            }}
+            onPlayAgain={() => onInviteGame("two_lies")}
+            onClose={() => {
+              setGameOpen(false);
+              onClearGameError();
+            }}
+          />
+
           {liveGame?.game !== "truth_or_dare" &&
-          liveGame?.game !== "red_green_flag" ? (
+          liveGame?.game !== "red_green_flag" &&
+          liveGame?.game !== "two_lies" ? (
             <ConnectFourDialog
               open={gameOpen}
               game={liveGame}

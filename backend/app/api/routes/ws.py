@@ -30,10 +30,12 @@ from app.schemas import (
     GameChoosePayload,
     GameDrawPayload,
     GameFlagPayload,
+    GameGuessPayload,
     GameIdPayload,
     GameInvitePayload,
     GameMovePayload,
     GameVotePayload,
+    GameWritePayload,
     HelloPayload,
     MessagePayload,
     RatedView,
@@ -403,6 +405,22 @@ async def _dispatch(
             assert isinstance(payload, GameFlagPayload)
             async with get_session_factory()() as db:
                 await games.flag(db, session, payload.game_id, payload.choice)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.write":
+            assert isinstance(payload, GameWritePayload)
+            async with get_session_factory()() as db:
+                await games.write(db, session, payload.game_id, payload.statements)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.guess":
+            assert isinstance(payload, GameGuessPayload)
+            async with get_session_factory()() as db:
+                await games.guess(
+                    db, session, payload.game_id, payload.statement_id
+                )
             await connection.send_ack(client_seq, event_type)
             return True
 

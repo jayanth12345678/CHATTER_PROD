@@ -510,6 +510,8 @@ function ChatRoom({
                   onVoteFormat={socket.voteFormat}
                   onResolveVote={socket.resolveVote}
                   onFlag={socket.submitFlag}
+                  onWrite={socket.writeStatements}
+                  onGuess={socket.guessStatement}
                   onDrawCard={socket.drawCard}
                   onChooseCard={socket.chooseCard}
                   onAnswer={socket.answerPrompt}

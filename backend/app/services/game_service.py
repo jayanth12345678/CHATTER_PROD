@@ -1,4 +1,4 @@
-"""In-chat games: Connect 4, Truth or Dare and Red Flag / Green Flag.
+"""In-chat games: Connect 4, Truth or Dare, Red Flag / Green Flag and Two Lies.
 
 The chat never yields control: an invite is a normal event, a decline leaves the
 conversation untouched, and a game is a panel the pair can close. Every action
@@ -27,6 +27,15 @@ locks red or green without seeing the other's answer. Both answers advance
 immediately; an expired statement is missed and does not count. The final
 percentage is revealed only when the last statement closes.
 
+One Truth, Two Lies is a simultaneous writing and guessing game:
+
+    writing -> guessing -> reveal -> next round | complete
+
+Both people write one truth and two lies about the same topic. The server
+shuffles each set and keeps the truth id private until both guesses are in.
+Only the reveal carries statement text; completion scrubs the topic, both sets,
+the guesses and the seats while keeping the scoreline.
+
 The maintenance sweep auto-advances an expired turn so a game cannot freeze the
 chat. A closed game is scrubbed of prompt/answer text, statement text and
 private choices before it is stored or published.
@@ -48,6 +57,7 @@ from app.db.redis import get_redis
 from app.games import connect4
 from app.games import red_green_flag as rgf
 from app.games import truth_or_dare as tod
+from app.games import two_lies as tl
 from app.models.enums import GameStatus, GameType, MatchStatus
 from app.models.games import Game
 from app.models.sessions import AnonymousSession
@@ -60,6 +70,12 @@ from app.schemas import (
     RedGreenFlagStatement,
     RedGreenFlagView,
     TruthOrDareView,
+    TwoLiesGuess,
+    TwoLiesRound,
+    TwoLiesSet,
+    TwoLiesStatement,
+    TwoLiesTopic,
+    TwoLiesView,
 )
 from app.services.rate_limit import RateLimiter
 from app.settings import Settings, get_settings
@@ -135,6 +151,20 @@ class GameService:
                 session.id,
                 partner.id,
                 max_rounds=self._settings.red_green_flag_rounds,
+            )
+        elif game_type == GameType.TWO_LIES:
+            if tone is not None:
+                raise AppError(
+                    "GAME_OPTION_INVALID",
+                    "One Truth, Two Lies does not use a tone.",
+                    status_code=422,
+                )
+            # The topic deck is dealt on accept, so the invite cannot leak the
+            # first topic to someone who has not agreed to play.
+            initial_state = tl.new_state(
+                session.id,
+                partner.id,
+                max_rounds=self._settings.two_lies_rounds,
             )
         elif tone is not None:
             raise AppError(
@@ -242,7 +272,7 @@ class GameService:
                 game.turn_deadline_at = now + timedelta(
                     seconds=self._settings.truth_or_dare_mode_vote_seconds
                 )
-            else:
+            elif game.game_type == GameType.RED_GREEN_FLAG:
                 try:
                     state = rgf.begin(state)
                 except ValueError:
@@ -252,6 +282,16 @@ class GameService:
                 game.board = []
                 game.moves = 0
                 self._set_rgf_turn(game, now)
+            else:
+                try:
+                    state = tl.begin(state)
+                except ValueError:
+                    await self._abandon(game, db, reason="error", now=now)
+                    raise self._unavailable() from None
+                game.state = state
+                game.board = []
+                game.moves = 0
+                self._set_two_lies_turn(game, state, now)
 
         await db.commit()
         await self._publish(game.match_id, "game.started", self._view(game))
@@ -377,6 +417,69 @@ class GameService:
         await self._publish(game.match_id, "game.state", self._view(game))
         return game
 
+    async def write(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        statements: list[str],
+    ) -> Game:
+        """Lock one person's truth and two lies for the open topic.
+
+        The statements are stored shuffled and never published while the other
+        person is still writing. The first submission does not extend or reset
+        the round clock; the second one opens guessing with a fresh deadline.
+        """
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._two_lies_action_game(db, session, game_id)
+        if state["phase"] != "writing":
+            raise self._phase_error("That round is not open for writing.")
+        try:
+            next_state = tl.submit(state, session.id, statements)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_STATEMENT_INVALID", str(exc), status_code=422
+            ) from exc
+
+        game.state = next_state
+        game.moves = len(next_state["history"])
+        if next_state["phase"] == "guessing":
+            self._set_two_lies_turn(game, next_state, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        return game
+
+    async def guess(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        statement_id: str,
+    ) -> Game:
+        """Lock one guess at which of the partner's statements is true.
+
+        A guess is final for the round. When both are in the round scores and
+        the reveal opens; the statement text stays in the reveal view only until
+        the game or round is scrubbed.
+        """
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._two_lies_action_game(db, session, game_id)
+        if state["phase"] != "guessing":
+            raise self._phase_error("That round is not open for guessing.")
+        try:
+            next_state = tl.guess(state, session.id, statement_id)
+        except ValueError as exc:
+            raise AppError("GAME_GUESS_INVALID", str(exc), status_code=422) from exc
+
+        game.state = next_state
+        if next_state["phase"] == "reveal":
+            self._set_two_lies_turn(game, next_state, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        return game
+
     async def resolve_vote(
         self, db: AsyncSession, session: AnonymousSession, game_id: uuid.UUID
     ) -> Game:
@@ -404,6 +507,27 @@ class GameService:
             ):
                 return game
             completed = self._apply_rgf_timeout(game, state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result" if completed else "game.state",
+                {
+                    **self._view(game),
+                    **({"reason": "finished"} if completed else {}),
+                },
+            )
+            return game
+
+        if game.game_type == GameType.TWO_LIES:
+            if game.status != GameStatus.ACTIVE:
+                raise self._unavailable()
+            state = self._state_or_none(game)
+            if state is None:
+                await self._abandon(game, db, reason="error", now=now)
+                raise self._unavailable()
+            if game.turn_deadline_at is None or game.turn_deadline_at > now:
+                return game
+            completed = self._apply_two_lies_timeout(game, state, now)
             await db.commit()
             await self._publish(
                 game.match_id,
@@ -715,6 +839,9 @@ class GameService:
             # A flag timeout is a missed statement, not a dead game. Advance
             # before restoring so a refresh never brings back an expired line.
             self._apply_rgf_timeout(game, state, now)
+        elif game.game_type == GameType.TWO_LIES:
+            # A two-lies timeout closes the phase instead of freezing the game.
+            self._apply_two_lies_timeout(game, state, now)
         else:
             # A Truth or Dare timeout is a passed round, not a dead game.
             self._apply_tod_timeout(game, state, now)
@@ -778,6 +905,8 @@ class GameService:
 
             if game.game_type == GameType.RED_GREEN_FLAG:
                 completed = self._apply_rgf_timeout(game, state, now)
+            elif game.game_type == GameType.TWO_LIES:
+                completed = self._apply_two_lies_timeout(game, state, now)
             else:
                 completed = self._apply_tod_timeout(game, state, now)
             payloads.append(
@@ -862,6 +991,10 @@ class GameService:
             state = self._state_or_none(game)
             if state is not None:
                 game.state = rgf.scrub_state(state)
+        elif game.game_type == GameType.TWO_LIES:
+            state = self._state_or_none(game)
+            if state is not None:
+                game.state = tl.scrub_state(state)
 
     async def _rgf_action_game(
         self,
@@ -930,6 +1063,80 @@ class GameService:
         game.turn_deadline_at = now + timedelta(
             seconds=self._settings.red_green_flag_round_seconds
         )
+
+    async def _two_lies_action_game(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+    ) -> tuple[Game, dict, datetime]:
+        """Load an active two-lies game and close an expired phase first.
+
+        A late write or guess must not land on a phase the clock already closed.
+        Applying the timeout here keeps both clients on the new phase and turns
+        the stale action into a retryable conflict.
+        """
+        game = await self._participant_game(db, session, game_id, lock=True)
+        if game.game_type != GameType.TWO_LIES or game.status != GameStatus.ACTIVE:
+            raise self._unavailable()
+        state = self._state_or_none(game)
+        if state is None:
+            now = now_utc()
+            await self._abandon(game, db, reason="error", now=now)
+            raise self._unavailable()
+        now = now_utc()
+        if game.turn_deadline_at is not None and game.turn_deadline_at <= now:
+            completed = self._apply_two_lies_timeout(game, state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result" if completed else "game.state",
+                {
+                    **self._view(game),
+                    **({"reason": "finished"} if completed else {}),
+                },
+            )
+            raise AppError(
+                "GAME_TURN_ENDED",
+                "That phase has ended. The game has moved on.",
+                status_code=409,
+            )
+        return game, state, now
+
+    def _apply_two_lies_timeout(self, game: Game, state: dict, now: datetime) -> bool:
+        """Close an expired phase. Returns whether the game completed."""
+        next_state = tl.timeout_round(state)
+        game.moves = len(next_state["history"])
+        if tl.is_complete(next_state):
+            self._mark_two_lies_complete(game, next_state, now)
+            return True
+        game.state = next_state
+        self._set_two_lies_turn(game, next_state, now)
+        return False
+
+    def _mark_two_lies_complete(self, game: Game, state: dict, now: datetime) -> None:
+        """Erase the topic, statements and guesses, keeping only the scoreline."""
+        game.state = tl.scrub_state(state)
+        game.status = GameStatus.COMPLETED
+        game.winner_session_id = None
+        game.ended_at = now
+        game.turn_session_id = None
+        game.turn_deadline_at = None
+
+    def _set_two_lies_turn(self, game: Game, state: dict, now: datetime) -> None:
+        """Both people act at once, so there is no single turn owner."""
+        game.turn_session_id = None
+        phase = state.get("phase")
+        if phase == "writing":
+            seconds = self._settings.two_lies_write_seconds
+        elif phase == "guessing":
+            seconds = self._settings.two_lies_guess_seconds
+        elif phase == "reveal":
+            seconds = self._settings.two_lies_reveal_seconds
+        else:
+            game.turn_deadline_at = None
+            return
+        game.turn_deadline_at = now + timedelta(seconds=seconds)
 
     async def _tod_action_game(
         self,
@@ -1078,6 +1285,10 @@ class GameService:
             state = rgf.state_from_payload(
                 game.state, max_rounds=self._settings.red_green_flag_rounds
             )
+        elif game.game_type == GameType.TWO_LIES:
+            state = tl.state_from_payload(
+                game.state, max_rounds=self._settings.two_lies_rounds
+            )
         elif game.game_type == GameType.TRUTH_OR_DARE:
             state = tod.state_from_payload(
                 game.state, max_rounds=self._settings.truth_or_dare_rounds
@@ -1103,6 +1314,7 @@ class GameService:
         board: list[int] = []
         truth_or_dare: TruthOrDareView | None = None
         red_green_flag: RedGreenFlagView | None = None
+        two_lies: TwoLiesView | None = None
         if game.game_type == GameType.CONNECT4:
             board = connect4.board_from_payload(game.board) or connect4.empty_board()
         else:
@@ -1125,7 +1337,7 @@ class GameService:
                     completed_rounds=state["completed_rounds"],
                     passes=state["passes"],
                 )
-            elif state is not None:
+            elif state is not None and game.game_type == GameType.RED_GREEN_FLAG:
                 statement = rgf.current_statement(state)
                 complete = rgf.is_complete(state)
                 answered = [
@@ -1153,6 +1365,70 @@ class GameService:
                     ),
                     results=rgf.results(state) if complete else [],
                 )
+            elif state is not None and game.game_type == GameType.TWO_LIES:
+                phase = state["phase"]
+                topic = tl.current_topic(state)
+                sets_view: list[TwoLiesSet] = []
+                if phase in ("guessing", "reveal"):
+                    for author in (game.host_session_id, game.guest_session_id):
+                        raw_set = (state.get("sets") or {}).get(str(author))
+                        if not isinstance(raw_set, dict):
+                            continue
+                        sets_view.append(
+                            TwoLiesSet(
+                                author_session_id=author,
+                                statements=[
+                                    TwoLiesStatement(**item)
+                                    for item in raw_set["statements"]
+                                ],
+                                # The truth is hidden while both people are
+                                # choosing; only the reveal exposes it.
+                                truth_id=(
+                                    raw_set["truth_id"]
+                                    if phase == "reveal"
+                                    else None
+                                ),
+                            )
+                        )
+                guesses_view: list[TwoLiesGuess] = []
+                if phase == "reveal":
+                    for item in state["guesses"]:
+                        voter = uuid.UUID(str(item["session_id"]))
+                        target_author = (
+                            game.guest_session_id
+                            if voter == game.host_session_id
+                            else game.host_session_id
+                        )
+                        target = (state.get("sets") or {}).get(str(target_author))
+                        if not isinstance(target, dict):
+                            continue
+                        statement_id = str(item["statement_id"])
+                        guesses_view.append(
+                            TwoLiesGuess(
+                                session_id=voter,
+                                statement_id=statement_id,
+                                correct=statement_id == target["truth_id"],
+                            )
+                        )
+                two_lies = TwoLiesView(
+                    round=state["round"],
+                    max_rounds=state["max_rounds"],
+                    phase=phase,
+                    topic=TwoLiesTopic(**topic) if topic is not None else None,
+                    submitted_session_ids=[
+                        uuid.UUID(item) for item in tl.submitted_session_ids(state)
+                    ],
+                    sets=sets_view,
+                    guessed_session_ids=[
+                        uuid.UUID(item) for item in tl.guessed_session_ids(state)
+                    ],
+                    guesses=guesses_view,
+                    host_score=state["host_score"],
+                    guest_score=state["guest_score"],
+                    history=[
+                        TwoLiesRound(**entry) for entry in state["history"]
+                    ],
+                )
         return GameView(
             game_id=game.id,
             game=game.game_type,
@@ -1168,6 +1444,7 @@ class GameService:
             ended_at=game.ended_at,
             truth_or_dare=truth_or_dare,
             red_green_flag=red_green_flag,
+            two_lies=two_lies,
         ).model_dump(mode="json")
 
     async def _publish(self, match_id: uuid.UUID, event: str, payload: dict) -> None:

@@ -123,6 +123,14 @@ class Settings(BaseSettings):
     # when the clock expires, so an idle partner can never freeze the game.
     red_green_flag_rounds: int = Field(default=6, ge=5, le=7)
     red_green_flag_round_seconds: int = Field(default=10, ge=5, le=30)
+
+    # One Truth, Two Lies. Five rounds by default; each person writes one truth
+    # and two lies, then guesses the partner's truth. Writing takes longer than
+    # guessing, and the reveal is short because it is a scoreboard, not a prompt.
+    two_lies_rounds: int = Field(default=5, ge=3, le=7)
+    two_lies_write_seconds: int = Field(default=90, ge=30, le=180)
+    two_lies_guess_seconds: int = Field(default=30, ge=10, le=60)
+    two_lies_reveal_seconds: int = Field(default=7, ge=3, le=15)
     maintenance_interval_seconds: int = Field(default=60, ge=1, le=300)
 
     # Retention. The API runs the job once per UTC day at the configured hour;

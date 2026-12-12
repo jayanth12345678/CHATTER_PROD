@@ -63,6 +63,12 @@ def _server_env() -> dict[str, str]:
             # moment to click, so the E2E build gets a wider window; the unit
             # and realtime suites prove the five-second deadline separately.
             "TRUTH_OR_DARE_MODE_VOTE_SECONDS": "15",
+            # Three short Two Lies rounds keep the E2E flow honest without
+            # turning a reveal into a multi-minute wait.
+            "TWO_LIES_ROUNDS": "3",
+            "TWO_LIES_WRITE_SECONDS": "120",
+            "TWO_LIES_GUESS_SECONDS": "60",
+            "TWO_LIES_REVEAL_SECONDS": "3",
             "VIBE_RATING_MIN_SECONDS": "0",
             "VIBE_RATING_MIN_MESSAGES": "1",
             "VIBE_RATING_MIN_SESSION_AGE_SECONDS": "0",

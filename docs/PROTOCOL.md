@@ -64,13 +64,15 @@ Rules:
 | `chat.report` | `{"category":"...", "note":"...", "block":true\|false}` | yes | Ends the match, saves a moderation report, optionally blocks. |
 | `chat.block` | `{}` | yes | Ends the match and blocks the partner from future pairing. |
 | `vibe.rate` | `{"match_id":"uuid", "verdict":"would"\|"unsure"\|"no", "tags":["funny","kind"]}` | yes | Post-chat note. `tags` is optional, 0–2 curated slugs. Idempotent per match. |
-| `game.invite` | `{"game":"connect4"\|"truth_or_dare"\|"red_green_flag", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/board per match. `tone` is required for Truth or Dare and must be absent for Connect 4 and Red Flag / Green Flag. |
-| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board. Connect 4 gives the host the first move. Truth or Dare starts a 5-second format vote. Red Flag / Green Flag starts the first 10-second statement. |
+| `game.invite` | `{"game":"connect4"\|"truth_or_dare"\|"red_green_flag"\|"two_lies", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/board per match. `tone` is required for Truth or Dare and must be absent for Connect 4, Red Flag / Green Flag and One Truth, Two Lies. |
+| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board. Connect 4 gives the host the first move. Truth or Dare starts a 5-second format vote. Red Flag / Green Flag opens its first 10-second statement. One Truth, Two Lies opens the first writing round. |
 | `game.decline` | `{"game_id":"uuid"}` | yes | Only the invited guest; closes the invite without touching the chat. |
 | `game.move` | `{"game_id":"uuid", "column":0}` | yes | Connect 4 only. Column 0–6. The server owns the board, turn order and win detection. |
 | `game.vote` | `{"game_id":"uuid", "format":"custom"\|"curated"}` | yes | Truth or Dare only, during `mode_vote`. Each person votes once and cannot change it. Both the same wins; different votes are decided by whoever voted first. A lone vote wins at the deadline; no votes means `curated`. |
 | `game.flag` | `{"game_id":"uuid", "choice":"red"\|"green"}` | yes | Red Flag / Green Flag only, during `voting`. Each person locks one private choice per statement. Repeating the same choice is idempotent; changing it is rejected. The choice is never echoed to the partner. When both are in, the server advances immediately. |
-| `game.resolve` | `{"game_id":"uuid"}` | yes | A safe client nudge at a deadline. Truth or Dare: resolve the 5-second format vote. Red Flag / Green Flag: close the 10-second statement if it is still open. The server ignores it before the deadline or outside the matching phase, so calling it twice is harmless. |
+| `game.write` | `{"game_id":"uuid", "statements":["truth","lie","lie"]}` | yes | One Truth, Two Lies only, during `writing`. Exactly three text statements, each 2–90 characters after trimming. The first entry is the writer's truth and the other two are lies; the server shuffles the display order before the partner sees them. Empty, duplicate, link/handle/contact text is rejected. One submission per round, no edits. |
+| `game.guess` | `{"game_id":"uuid", "statement_id":"s2"}` | yes | One Truth, Two Lies only, during `guessing`. Each person marks which of the partner's three statements is true. One guess per round; repeating the same guess is idempotent, changing it is rejected. The partner only sees that a guess arrived until both are in. |
+| `game.resolve` | `{"game_id":"uuid"}` | yes | A safe client nudge at a deadline. Truth or Dare: resolve the 5-second format vote. Red Flag / Green Flag: close the 10-second statement if it is still open. One Truth, Two Lies: close an expired writing, guessing or reveal phase. The server ignores it before the deadline or outside the matching phase, so calling it twice is harmless. |
 | `game.draw` | `{"game_id":"uuid", "mode":"truth"\|"dare"}` | yes | Truth or Dare only, during `choosing`. The taker picks truth or dare. A `curated` game deals three cards for the giver; a `custom` game opens the giver's writing box. Moves to `giving`. |
 | `game.choose` | `{"game_id":"uuid", "prompt_id":"uuid"}` or `{"game_id":"uuid", "custom_text":"..."}` | yes | Truth or Dare only, during `giving`. Curated: the giver picks one dealt card. Custom: the giver writes the prompt (1–180 characters, no links/handles/contact details). Moves to `answering`. |
 | `game.answer` | `{"game_id":"uuid", "text":"..."}` | yes | Truth or Dare only, during `answering`. Only the taker may answer. The answer is 1–500 characters, stays inside the game panel, and closes the round; roles swap and the next round opens with a new choice. No links/handles/contact details. |
@@ -102,8 +104,8 @@ Rules:
 | `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
 | `connection.ready` | `{connection_id, match_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. `match_id` is the Spark's source match. |
 | `game.invited` | `GameView` | A fresh invite. Both people receive it; the guest can accept or decline. |
-| `game.started` | `GameView` | The guest accepted. Connect 4 starts the board; Truth or Dare enters `mode_vote`; Red Flag / Green Flag opens its first 10-second statement. |
-| `game.state` | `GameView` | A vote, format lock, truth/dare choice, card, prompt, answer, pass, flag choice or timeout was accepted. Both people receive the new state. A Red Flag / Green Flag state never carries either person's choice for the open statement. |
+| `game.started` | `GameView` | The guest accepted. Connect 4 starts the board; Truth or Dare enters `mode_vote`; Red Flag / Green Flag opens its first 10-second statement; One Truth, Two Lies opens its first writing round. |
+| `game.state` | `GameView` | A vote, format lock, truth/dare choice, card, prompt, answer, pass, flag choice, statement set, guess or timeout was accepted. Both people receive the new state. A Red Flag / Green Flag state never carries either person's choice for the open statement, and a One Truth, Two Lies writing state never carries either person's sentences. |
 | `game.nudged` | `{game_id, by_session_id}` | Truth or Dare only. A nudge from the other person; clients ignore their own. |
 | `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The game closed or completed. Custom prompts and answers are already scrubbed from the stored state. The conversation continues. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
@@ -129,18 +131,21 @@ Common shape for both games (Connect 4 example):
   "started_at": "2026-12-11T17:58:00Z",
   "ended_at": null,
   "truth_or_dare": null,
-  "red_green_flag": null
+  "red_green_flag": null,
+  "two_lies": null
 }
 ```
 
 `status` is `invited`, `active`, `won`, `draw`, `declined`, `abandoned` or
-`completed` (Truth or Dare and Red Flag / Green Flag). The client never sends a
-board, prompt text for a dealt card, a flag choice, or a winner.
+`completed` (Truth or Dare, Red Flag / Green Flag and One Truth, Two Lies). The
+client never sends a board, prompt text for a dealt card, a flag choice, two-lies
+statement text for someone else, or a winner.
 
 #### Connect 4
 
 `board` is 42 integers, row-major from the bottom row: index `row * 7 + column`,
-`0` empty, `1` host, `2` guest. `truth_or_dare` and `red_green_flag` are `null`.
+`0` empty, `1` host, `2` guest. `truth_or_dare`, `red_green_flag` and `two_lies`
+are `null`.
 
 #### Truth or Dare
 
@@ -285,6 +290,78 @@ completion, leave, decline, expiry, an error, or when the conversation ends, the
 server scrubs the statement text, the private choices, and the seats from
 `games.state` before publishing the result. The recap keeps `max_rounds`,
 `counted_rounds`, `matched_rounds`, `match_percentage` and `results` only.
+
+#### One Truth, Two Lies
+
+`board` is `[]`, `winner_session_id` is `null`, `truth_or_dare` and
+`red_green_flag` are `null`, and `two_lies` carries the authoritative game:
+
+```json
+{
+  "round": 2,
+  "max_rounds": 5,
+  "phase": "guessing",
+  "topic": { "id": "tl-01", "text": "your favourite food" },
+  "submitted_session_ids": ["uuid", "uuid"],
+  "sets": [
+    {
+      "author_session_id": "uuid",
+      "statements": [
+        { "id": "s2", "text": "..." },
+        { "id": "s1", "text": "..." },
+        { "id": "s3", "text": "..." }
+      ],
+      "truth_id": null
+    }
+  ],
+  "guessed_session_ids": ["uuid"],
+  "guesses": [],
+  "host_score": 0,
+  "guest_score": 0,
+  "history": []
+}
+```
+
+`phase` is `writing`, `guessing`, `reveal` or `complete`. A game has five rounds
+by default (configurable from 3 to 7). Each round deals one curated, non-sensitive
+topic such as food, habits or small talents.
+
+- **Writing.** Both people get 90 seconds to write exactly three statements
+  about the topic. The three boxes are **truth, lie, lie**: the first entry is
+  their truth and the other two are lies. The server trims, validates and
+  shuffles the three before they are shown to the partner, so position never
+  gives the answer away. `submitted_session_ids` says who has submitted, never
+  what they wrote; `sets` is empty during this phase.
+- **Guessing.** When both sets are in, the server exposes both sets with shuffled
+  statements but **no `truth_id`**. Each person gets 30 seconds and one guess at
+  which of the partner's statements is true. `guessed_session_ids` says who has
+  guessed; the partner's `statement_id` is hidden until the reveal. A guess is
+  final for the round.
+- **Reveal.** When both have guessed, `truth_id` is filled for both sets,
+  `guesses` carries `{session_id, statement_id, correct}` and the round is
+  scored. Each correct guess is one point. The reveal lasts 7 seconds, then the
+  next topic is dealt automatically.
+- **Timeouts.** A writing deadline with a missing set records a `missed` round:
+  both score zero and the text is dropped. A guessing deadline resolves with the
+  guesses already in; a missing guess is simply wrong, so a lone correct guess
+  still scores. A reveal deadline advances to the next round. Clients may call
+  `game.resolve` at the deadline; the server checks the stored deadline and
+  ignores early calls.
+- **Scores.** `host_score` and `guest_score` count correct guesses out of
+  `max_rounds`. `history` has one entry per closed round:
+  `{round, host_correct, guest_correct, status}` where `status` is `scored` or
+  `missed`. Scores and history are safe to publish because they contain no
+  statement text or hidden choice.
+- **Text safety.** Each statement is 2–90 characters after trimming, plain text
+  only. Control characters, newlines, links, handles, emails, phone numbers and
+  contact-app names are rejected. The three statements in a set must be distinct.
+  Empty inputs never reach the server, and the server re-validates every entry.
+
+The game is unranked and never changes rating or Spark eligibility. On
+completion, leave, decline, expiry, an error, or when the conversation ends, the
+server scrubs the topic, both statement sets, guesses and seats from
+`games.state` before publishing the result. The recap keeps `max_rounds`,
+`host_score`, `guest_score` and the per-round correctness history only.
 
 ### Partner object
 

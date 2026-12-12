@@ -161,7 +161,11 @@ export interface PublicConfig {
   server_time: string;
 }
 
-export type GameType = "connect4" | "truth_or_dare" | "red_green_flag";
+export type GameType =
+  | "connect4"
+  | "truth_or_dare"
+  | "red_green_flag"
+  | "two_lies";
 
 export type GameStatus =
   | "invited"
@@ -252,6 +256,52 @@ export interface RedGreenFlagView {
   results: RgfResult[];
 }
 
+export type TwoLiesPhase = "writing" | "guessing" | "reveal" | "complete";
+export type TwoLiesRoundStatus = "scored" | "missed";
+
+export interface TwoLiesTopic {
+  id: string;
+  text: string;
+}
+
+export interface TwoLiesStatement {
+  id: string;
+  text: string;
+}
+
+export interface TwoLiesSet {
+  author_session_id: string;
+  statements: TwoLiesStatement[];
+  truth_id: string | null;
+}
+
+export interface TwoLiesGuess {
+  session_id: string;
+  statement_id: string;
+  correct: boolean;
+}
+
+export interface TwoLiesRound {
+  round: number;
+  host_correct: boolean;
+  guest_correct: boolean;
+  status: TwoLiesRoundStatus;
+}
+
+export interface TwoLiesView {
+  round: number;
+  max_rounds: number;
+  phase: TwoLiesPhase;
+  topic: TwoLiesTopic | null;
+  submitted_session_ids: string[];
+  sets: TwoLiesSet[];
+  guessed_session_ids: string[];
+  guesses: TwoLiesGuess[];
+  host_score: number;
+  guest_score: number;
+  history: TwoLiesRound[];
+}
+
 export interface GameView {
   game_id: string;
   game: GameType;
@@ -267,6 +317,7 @@ export interface GameView {
   ended_at: string | null;
   truth_or_dare?: TruthOrDareView | null;
   red_green_flag?: RedGreenFlagView | null;
+  two_lies?: TwoLiesView | null;
 }
 
 export interface GameResultPayload extends GameView {
