@@ -696,6 +696,10 @@ export function useChatSocket({
       clearReconnect();
       stopPing();
       clearTypingTimers();
+      if (nudgeClearTimer.current !== null) {
+        window.clearTimeout(nudgeClearTimer.current);
+        nudgeClearTimer.current = null;
+      }
       const socket = wsRef.current;
       wsRef.current = null;
       readyRef.current = false;

@@ -72,11 +72,35 @@ export function GameBar({
     </span>
   ) : null;
 
-  const act = (label: string, action: () => void) => {
-    if (pending) return;
+  const act = (label: string, action: () => boolean | void) => {
+    if (pending) return false;
     setPending(label);
-    action();
+    const sent = action();
+    // A closed socket returns false. Release the button instead of spinning.
+    if (sent === false) setPending(null);
+    return sent;
   };
+
+  if (tod && (game.status === "completed" || tod.phase === "complete")) {
+    // Closing the recap used to remove the only route back to it. Keep one
+    // quiet strip so the shared history stays reviewable until a new game.
+    const answered = tod.completed_rounds;
+    const passed = tod.passes;
+    return (
+      <div className="game-invite is-active is-complete" role="status">
+        <Sparkles size={15} aria-hidden />
+        <span className="game-invite-copy">
+          Truth or Dare · {answered} of {tod.max_rounds} answered
+          {passed > 0 ? ` · ${passed} passed` : " · no passes"}
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            View recap
+          </button>
+        </span>
+      </div>
+    );
+  }
 
   if (game.status === "invited") {
     return (

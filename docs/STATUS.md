@@ -68,7 +68,8 @@ turning the chat into a panel.
   (cozy/playful/bold), then the compact game strip handles invite/accept,
   prompts, Done/Pass, and nudges. The full panel is only opened on purpose;
   when a prompt lands the panel closes so the answer happens in the composer.
-  A recap opens once at completion, with the round history.
+  A recap opens once at completion, and a compact completed strip keeps it
+  reachable after the panel closes.
 - **Reconnect + shared timer.** The shared `GameClock` replaces Connect 4's
   local clock and both games use the server deadline. Reconnect restores the
   current round, dealt options, prompt and history.

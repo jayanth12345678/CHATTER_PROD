@@ -191,8 +191,9 @@ export function TodToneDialog({
       ) : null}
 
       <p className="tod-safety-line">
-        Curated prompts only. No photos, no contact details, no dares that ask
-        you to leave the chat. You can pass any round without a penalty.
+        Curated prompts by default, with room for a short prompt of your own. No
+        photos, links, or contact details, and no dares that ask you to leave the
+        chat. Passing any round is always okay.
       </p>
     </Modal>
   );
@@ -205,7 +206,7 @@ export function NudgeButton({
 }: {
   partnerName: string;
   disabled?: boolean;
-  onNudge: () => void;
+  onNudge: () => boolean | void;
 }) {
   const [sentAt, setSentAt] = useState(0);
   const [, setTick] = useState(0);
@@ -229,8 +230,9 @@ export function NudgeButton({
       className="btn btn-ghost btn-sm tod-nudge"
       disabled={disabled || left > 0}
       onClick={() => {
-        setSentAt(Date.now());
-        onNudge();
+        // Only start the local cooldown if the frame actually left the socket.
+        // Otherwise an offline tap would lock the button for 30 seconds.
+        if (onNudge() !== false) setSentAt(Date.now());
       }}
       title={`Gently let ${partnerName} know you're ready`}
     >
@@ -456,9 +458,12 @@ export function TruthOrDareDialog({
     nudge?.gameId === game.game_id && nudge.bySessionId !== selfId;
 
   const run = (label: string, action: () => boolean) => {
-    if (pending) return;
+    if (pending) return false;
     setPending(label);
-    action();
+    const sent = action();
+    // A closed socket returns false. Do not leave the panel spinning forever.
+    if (!sent) setPending(null);
+    return sent;
   };
 
   let footer: ReactNode;
