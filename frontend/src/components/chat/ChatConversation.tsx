@@ -25,6 +25,7 @@ import type {
   GameResultPayload,
   GameType,
   GameView,
+  RgfChoice,
   TodFormat,
   TodMode,
   TodTone,
@@ -35,6 +36,7 @@ import { ConnectFourDialog } from "./ConnectFour";
 import { GameBar } from "./GameBar";
 import { IcebreakerDeck } from "./IcebreakerDeck";
 import { PresenceNotice } from "./PresenceNotice";
+import { RedGreenFlagDialog } from "./RedGreenFlag";
 import {
   TruthOrDareDialog,
   TodToneDialog,
@@ -70,6 +72,7 @@ export function ChatConversation({
   onMoveGame,
   onVoteFormat,
   onResolveVote,
+  onFlag,
   onDrawCard,
   onChooseCard,
   onAnswer,
@@ -104,6 +107,7 @@ export function ChatConversation({
   onMoveGame: (gameId: string, column: number) => boolean;
   onVoteFormat: (gameId: string, format: TodFormat) => boolean;
   onResolveVote: (gameId: string) => boolean;
+  onFlag: (gameId: string, choice: RgfChoice) => boolean;
   onDrawCard: (gameId: string, mode: TodMode) => boolean;
   onChooseCard: (gameId: string, choice: TodChoice) => boolean;
   onAnswer: (gameId: string, text: string) => boolean;
@@ -125,6 +129,10 @@ export function ChatConversation({
   const liveGame = gamesEnabled ? game : null;
   const liveTod =
     liveGame?.game === "truth_or_dare" ? liveGame.truth_or_dare ?? null : null;
+  const liveRgf =
+    liveGame?.game === "red_green_flag"
+      ? liveGame.red_green_flag ?? null
+      : null;
   const openBoard = Boolean(liveGame && liveGame.status === "active");
   const gameOpenable = Boolean(
     liveGame && (liveGame.status === "invited" || liveGame.status === "active"),
@@ -134,9 +142,13 @@ export function ChatConversation({
       ? liveGame.status === "invited"
         ? "Truth or Dare invite"
         : "Open Truth or Dare"
-      : liveGame?.status === "invited"
-        ? "Connect 4 invite"
-        : "Open Connect 4";
+      : liveGame?.game === "red_green_flag"
+        ? liveGame.status === "invited"
+          ? "Red Flag / Green Flag invite"
+          : "Open Red Flag / Green Flag"
+        : liveGame?.status === "invited"
+          ? "Connect 4 invite"
+          : "Open Connect 4";
 
   useEffect(() => {
     // Accepting the invite publishes game.started for both people; opening the
@@ -146,9 +158,15 @@ export function ChatConversation({
   }, [openBoard, game?.game_id]);
 
   useEffect(() => {
-    // A finished game is a small shared moment; show the recap once.
-    if (liveTod?.phase === "complete") setGameOpen(true);
-  }, [game?.game_id, liveTod?.phase]);
+    // Only a naturally finished game opens its own recap. Leaving, declining,
+    // or a timeout must close the panel, not shove it back over the chat.
+    if (
+      liveGame?.status === "completed" &&
+      (liveTod?.phase === "complete" || liveRgf?.phase === "complete")
+    ) {
+      setGameOpen(true);
+    }
+  }, [game?.game_id, liveGame?.status, liveTod?.phase, liveRgf?.phase]);
 
   const openCurrentGame = () => {
     setMenuOpen(false);
@@ -168,6 +186,13 @@ export function ChatConversation({
     onClearGameError();
     setGameOpen(false);
     setTodPickerOpen(true);
+  };
+
+  const startRedGreenFlag = () => {
+    setMenuOpen(false);
+    onClearGameError();
+    setGameOpen(false);
+    onInviteGame("red_green_flag");
   };
 
   useEffect(() => {
@@ -335,6 +360,8 @@ export function ChatConversation({
                     >
                       {liveGame?.game === "truth_or_dare" ? (
                         <Sparkles size={15} aria-hidden />
+                      ) : liveGame?.game === "red_green_flag" ? (
+                        <Flag size={15} aria-hidden />
                       ) : (
                         <Gamepad2 size={15} aria-hidden />
                       )}
@@ -357,6 +384,14 @@ export function ChatConversation({
                       >
                         <Sparkles size={15} aria-hidden />
                         Play Truth or Dare
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={startRedGreenFlag}
+                      >
+                        <Flag size={15} aria-hidden />
+                        Play Red Flag / Green Flag
                       </button>
                     </>
                   )
@@ -579,7 +614,41 @@ export function ChatConversation({
             }}
           />
 
-          {liveGame?.game !== "truth_or_dare" ? (
+          <RedGreenFlagDialog
+            open={gameOpen && liveGame?.game === "red_green_flag"}
+            game={liveGame?.game === "red_green_flag" ? liveGame : null}
+            result={gameResult}
+            selfId={selfId}
+            partnerName={match.partner.display_name}
+            error={gameError}
+            onFlag={(gameId, choice) => onFlag(gameId, choice)}
+            onResolve={(gameId) => onResolveVote(gameId)}
+            onAccept={(gameId) => {
+              const sent = onAcceptGame(gameId);
+              if (sent) setGameOpen(true);
+              return sent;
+            }}
+            onDecline={(gameId) => {
+              const sent = onDeclineGame(gameId);
+              setGameOpen(false);
+              return sent;
+            }}
+            onLeave={(gameId) => {
+              if (onLeaveGame(gameId)) {
+                setGameOpen(false);
+                return true;
+              }
+              return false;
+            }}
+            onPlayAgain={() => onInviteGame("red_green_flag")}
+            onClose={() => {
+              setGameOpen(false);
+              onClearGameError();
+            }}
+          />
+
+          {liveGame?.game !== "truth_or_dare" &&
+          liveGame?.game !== "red_green_flag" ? (
             <ConnectFourDialog
               open={gameOpen}
               game={liveGame}

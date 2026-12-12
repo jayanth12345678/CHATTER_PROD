@@ -161,7 +161,7 @@ export interface PublicConfig {
   server_time: string;
 }
 
-export type GameType = "connect4" | "truth_or_dare";
+export type GameType = "connect4" | "truth_or_dare" | "red_green_flag";
 
 export type GameStatus =
   | "invited"
@@ -231,6 +231,27 @@ export interface TruthOrDareView {
   passes: number;
 }
 
+export type RgfChoice = "red" | "green";
+export type RgfPhase = "voting" | "complete";
+export type RgfResult = "matched" | "different" | "missed";
+
+export interface RedGreenFlagStatement {
+  id: string;
+  text: string;
+}
+
+export interface RedGreenFlagView {
+  round: number;
+  max_rounds: number;
+  phase: RgfPhase;
+  statement: RedGreenFlagStatement | null;
+  answered_session_ids: string[];
+  counted_rounds: number;
+  matched_rounds: number;
+  match_percentage: number | null;
+  results: RgfResult[];
+}
+
 export interface GameView {
   game_id: string;
   game: GameType;
@@ -245,6 +266,7 @@ export interface GameView {
   started_at: string | null;
   ended_at: string | null;
   truth_or_dare?: TruthOrDareView | null;
+  red_green_flag?: RedGreenFlagView | null;
 }
 
 export interface GameResultPayload extends GameView {

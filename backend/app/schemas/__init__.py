@@ -484,6 +484,32 @@ class TruthOrDareView(BaseModel):
     passes: int = Field(ge=0, le=12)
 
 
+RgfChoice = Literal["red", "green"]
+RgfPhase = Literal["voting", "complete"]
+RgfResult = Literal["matched", "different", "missed"]
+
+
+class RedGreenFlagStatement(BaseModel):
+    """The single curated statement both people are looking at right now."""
+
+    id: str = Field(min_length=1, max_length=40)
+    text: str = Field(min_length=1, max_length=120)
+
+
+class RedGreenFlagView(BaseModel):
+    """The authoritative flag game. Private choices are never in this shape."""
+
+    round: int = Field(ge=1, le=7)
+    max_rounds: int = Field(ge=1, le=7)
+    phase: RgfPhase
+    statement: RedGreenFlagStatement | None
+    answered_session_ids: list[UUID]
+    counted_rounds: int = Field(ge=0, le=7)
+    matched_rounds: int = Field(ge=0, le=7)
+    match_percentage: int | None = Field(default=None, ge=0, le=100)
+    results: list[RgfResult]
+
+
 class GameInvitePayload(BaseModel):
     game: GameType = GameType.CONNECT4
     tone: TodTone | None = None
@@ -492,7 +518,7 @@ class GameInvitePayload(BaseModel):
     def _tone_is_for_truth_or_dare(self) -> "GameInvitePayload":
         if self.game == GameType.TRUTH_OR_DARE and self.tone is None:
             raise ValueError("Truth or Dare needs a tone.")
-        if self.game == GameType.CONNECT4 and self.tone is not None:
+        if self.game != GameType.TRUTH_OR_DARE and self.tone is not None:
             raise ValueError("A tone is only used by Truth or Dare.")
         return self
 
@@ -518,6 +544,13 @@ class GameVotePayload(BaseModel):
     format: TodFormat
 
 
+class GameFlagPayload(BaseModel):
+    """One private red/green choice for the current statement."""
+
+    game_id: UUID
+    choice: RgfChoice
+
+
 class GameChoosePayload(BaseModel):
     """A dealt card id or a short custom prompt, never both."""
 
@@ -541,7 +574,7 @@ class GameAnswerPayload(BaseModel):
 
 class GameView(BaseModel):
     """Authoritative game state. Connect 4 uses `board`; Truth or Dare uses
-    `truth_or_dare`. The server owns both."""
+    `truth_or_dare`; Red Flag / Green Flag uses `red_green_flag`."""
 
     game_id: UUID
     game: GameType
@@ -556,6 +589,7 @@ class GameView(BaseModel):
     started_at: datetime | None
     ended_at: datetime | None
     truth_or_dare: TruthOrDareView | None = None
+    red_green_flag: RedGreenFlagView | None = None
 
 
 class ModerationReportView(BaseModel):
@@ -629,6 +663,7 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "game.decline": GameIdPayload,
     "game.move": GameMovePayload,
     "game.vote": GameVotePayload,
+    "game.flag": GameFlagPayload,
     "game.resolve": GameIdPayload,
     "game.draw": GameDrawPayload,
     "game.choose": GameChoosePayload,
@@ -652,6 +687,7 @@ ACKED_EVENTS = frozenset(
         "game.decline",
         "game.move",
         "game.vote",
+        "game.flag",
         "game.resolve",
         "game.draw",
         "game.choose",

@@ -1,9 +1,9 @@
-"""In-chat games: Connect 4 and Truth or Dare.
+"""In-chat games: Connect 4, Truth or Dare and Red Flag / Green Flag.
 
 The chat never yields control: an invite is a normal event, a decline leaves the
 conversation untouched, and a game is a panel the pair can close. Every action
 is validated against stored state, so a modified client cannot claim a win,
-invent a prompt card, or skip the other person's turn.
+invent a prompt card, read the partner's private choice, or skip the clock.
 
 A game is bound to one match and is abandoned when the conversation ends. It is
 never rated and never creates a connection; the Spark flow stays separate.
@@ -16,9 +16,20 @@ Both people vote on the format for five seconds. The guest chooses first: they
 pick truth or dare, then the host sees that choice and picks a curated card or
 writes a prompt. The taker answers inside the panel. Roles swap every round.
 Only the taker may draw during `choosing`; only the giver may choose during
-`giving`; only the taker may answer or pass during `answering`. The maintenance
-sweep auto-passes an expired turn so a game cannot freeze the chat. A closed
-game is scrubbed of all prompt and answer text before it is stored or published.
+`giving`; only the taker may answer or pass during `answering`.
+
+Red Flag / Green Flag is a simultaneous, private-choice game:
+
+    voting -> next statement | complete
+
+Both people read the same curated behaviour statement for ten seconds. Each
+locks red or green without seeing the other's answer. Both answers advance
+immediately; an expired statement is missed and does not count. The final
+percentage is revealed only when the last statement closes.
+
+The maintenance sweep auto-advances an expired turn so a game cannot freeze the
+chat. A closed game is scrubbed of prompt/answer text, statement text and
+private choices before it is stored or published.
 """
 
 from __future__ import annotations
@@ -35,6 +46,7 @@ from app.core.errors import AppError, rate_limited
 from app.core.security import now_utc
 from app.db.redis import get_redis
 from app.games import connect4
+from app.games import red_green_flag as rgf
 from app.games import truth_or_dare as tod
 from app.models.enums import GameStatus, GameType, MatchStatus
 from app.models.games import Game
@@ -43,7 +55,12 @@ from app.realtime.channels import publish, room_channel
 from app.repositories.games import GameRepository
 from app.repositories.matches import MatchRepository
 from app.repositories.sessions import SessionRepository
-from app.schemas import GameView, TruthOrDareView
+from app.schemas import (
+    GameView,
+    RedGreenFlagStatement,
+    RedGreenFlagView,
+    TruthOrDareView,
+)
 from app.services.rate_limit import RateLimiter
 from app.settings import Settings, get_settings
 
@@ -104,6 +121,20 @@ class GameService:
                 session.id,
                 partner.id,
                 max_rounds=self._settings.truth_or_dare_rounds,
+            )
+        elif game_type == GameType.RED_GREEN_FLAG:
+            if tone is not None:
+                raise AppError(
+                    "GAME_OPTION_INVALID",
+                    "Red Flag / Green Flag does not use a tone.",
+                    status_code=422,
+                )
+            # No statement is dealt until the guest accepts, so the invite
+            # payload cannot leak the opening line.
+            initial_state = rgf.new_state(
+                session.id,
+                partner.id,
+                max_rounds=self._settings.red_green_flag_rounds,
             )
         elif tone is not None:
             raise AppError(
@@ -166,6 +197,9 @@ class GameService:
         if game.expires_at is not None and game.expires_at <= now:
             game.status = GameStatus.ABANDONED
             game.ended_at = now
+            game.turn_session_id = None
+            game.turn_deadline_at = None
+            self._scrub_game(game)
             await db.commit()
             await self._publish(
                 game.match_id,
@@ -191,22 +225,33 @@ class GameService:
             if state is None:
                 await self._abandon(game, db, reason="error", now=now)
                 raise self._unavailable()
-            # A fresh state resets the invite clock and opens the five-second
-            # format vote. The guest is seated as the first taker, so the host
-            # gives the opening round after the taker chooses.
-            state = tod.new_state(
-                state["tone"],
-                game.host_session_id,
-                game.guest_session_id,
-                max_rounds=self._settings.truth_or_dare_rounds,
-            )
-            game.state = state
-            game.board = []
-            game.moves = 0
-            game.turn_session_id = None
-            game.turn_deadline_at = now + timedelta(
-                seconds=self._settings.truth_or_dare_mode_vote_seconds
-            )
+            if game.game_type == GameType.TRUTH_OR_DARE:
+                # A fresh state resets the invite clock and opens the five-second
+                # format vote. The guest is seated as the first taker, so the
+                # host gives the opening round after the taker chooses.
+                state = tod.new_state(
+                    state["tone"],
+                    game.host_session_id,
+                    game.guest_session_id,
+                    max_rounds=self._settings.truth_or_dare_rounds,
+                )
+                game.state = state
+                game.board = []
+                game.moves = 0
+                game.turn_session_id = None
+                game.turn_deadline_at = now + timedelta(
+                    seconds=self._settings.truth_or_dare_mode_vote_seconds
+                )
+            else:
+                try:
+                    state = rgf.begin(state)
+                except ValueError:
+                    await self._abandon(game, db, reason="error", now=now)
+                    raise self._unavailable() from None
+                game.state = state
+                game.board = []
+                game.moves = 0
+                self._set_rgf_turn(game, now)
 
         await db.commit()
         await self._publish(game.match_id, "game.started", self._view(game))
@@ -225,7 +270,9 @@ class GameService:
             )
         game.status = GameStatus.DECLINED
         game.ended_at = now_utc()
-        self._scrub_tod(game)
+        game.turn_session_id = None
+        game.turn_deadline_at = None
+        self._scrub_game(game)
         await db.commit()
         await self._publish(
             game.match_id,
@@ -287,20 +334,93 @@ class GameService:
         await self._publish(game.match_id, "game.state", self._view(game))
         return game
 
+    async def flag(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        choice: str,
+    ) -> Game:
+        """Lock one private red/green choice for the open statement.
+
+        The partner sees only that an answer arrived, never the choice. Both
+        answers close the statement immediately; one answer keeps the original
+        statement deadline instead of extending it.
+        """
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._rgf_action_game(db, session, game_id)
+        if state["phase"] != "voting":
+            raise self._phase_error("That game is already finished.")
+        round_before = state["round"]
+        try:
+            next_state = rgf.choose(state, session.id, choice)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_CHOICE_INVALID", str(exc), status_code=409
+            ) from exc
+
+        game.state = next_state
+        game.moves = rgf.closed_rounds(next_state)
+        if rgf.is_complete(next_state):
+            self._mark_rgf_complete(game, next_state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result",
+                {**self._view(game), "reason": "finished"},
+            )
+            return game
+        if next_state["round"] != round_before:
+            self._set_rgf_turn(game, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        return game
+
     async def resolve_vote(
         self, db: AsyncSession, session: AnonymousSession, game_id: uuid.UUID
     ) -> Game:
-        """Resolve an expired format vote on a client's safe nudge.
+        """Resolve an expired vote or flag statement on a client's safe nudge.
 
-        The 60-second maintenance sweep is the fallback, but a five-second vote
-        should not wait that long. The client calls this at the deadline; the
-        server checks the stored deadline, so an early or duplicate call is a
-        harmless no-op.
+        The maintenance sweep is the fallback, but the visible deadlines are
+        short. The client calls this at the deadline; the server checks the
+        stored deadline, so an early or duplicate call is a harmless no-op.
         """
         self._assert_enabled()
-        game, state, now = await self._tod_action_game(
-            db, session, game_id, expire=False
-        )
+        game = await self._participant_game(db, session, game_id, lock=True)
+        now = now_utc()
+        if game.game_type == GameType.RED_GREEN_FLAG:
+            if game.status != GameStatus.ACTIVE:
+                raise self._unavailable()
+            state = self._state_or_none(game)
+            if state is None:
+                await self._abandon(game, db, reason="error", now=now)
+                raise self._unavailable()
+            if (
+                state["phase"] != "voting"
+                or not rgf.has_round(state)
+                or game.turn_deadline_at is None
+                or game.turn_deadline_at > now
+            ):
+                return game
+            completed = self._apply_rgf_timeout(game, state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result" if completed else "game.state",
+                {
+                    **self._view(game),
+                    **({"reason": "finished"} if completed else {}),
+                },
+            )
+            return game
+
+        if game.game_type != GameType.TRUTH_OR_DARE or game.status != GameStatus.ACTIVE:
+            raise self._unavailable()
+        state = self._state_or_none(game)
+        if state is None:
+            await self._abandon(game, db, reason="error", now=now)
+            raise self._unavailable()
         if state["phase"] != "mode_vote":
             return game
         if game.turn_deadline_at is None or game.turn_deadline_at > now:
@@ -588,9 +708,16 @@ class GameService:
         if state is None:
             await self._abandon(game, db, reason="error", now=now)
             return None
-        # A Truth or Dare timeout is a passed round, not a dead game. Advance
-        # before restoring so a refresh never brings back an expired prompt.
-        self._apply_tod_timeout(game, state, now)
+        if game.game_type == GameType.RED_GREEN_FLAG:
+            if not rgf.has_round(state):
+                await self._abandon(game, db, reason="error", now=now)
+                return None
+            # A flag timeout is a missed statement, not a dead game. Advance
+            # before restoring so a refresh never brings back an expired line.
+            self._apply_rgf_timeout(game, state, now)
+        else:
+            # A Truth or Dare timeout is a passed round, not a dead game.
+            self._apply_tod_timeout(game, state, now)
         await db.commit()
         return self._view(game)
 
@@ -607,7 +734,7 @@ class GameService:
                 game.ended_at = now
                 game.turn_session_id = None
                 game.turn_deadline_at = None
-                self._scrub_tod(game)
+                self._scrub_game(game)
                 payloads.append(
                     (
                         game.match_id,
@@ -632,7 +759,9 @@ class GameService:
                 continue
 
             state = self._state_or_none(game)
-            if state is None:
+            if state is None or (
+                game.game_type == GameType.RED_GREEN_FLAG and not rgf.has_round(state)
+            ):
                 game.status = GameStatus.ABANDONED
                 game.ended_at = now
                 game.turn_session_id = None
@@ -647,7 +776,10 @@ class GameService:
                 )
                 continue
 
-            completed = self._apply_tod_timeout(game, state, now)
+            if game.game_type == GameType.RED_GREEN_FLAG:
+                completed = self._apply_rgf_timeout(game, state, now)
+            else:
+                completed = self._apply_tod_timeout(game, state, now)
             payloads.append(
                 (
                     game.match_id,
@@ -720,12 +852,84 @@ class GameService:
         game.turn_session_id = None
         game.turn_deadline_at = None
 
-    def _scrub_tod(self, game: Game) -> None:
-        if game.game_type != GameType.TRUTH_OR_DARE:
-            return
+    def _scrub_game(self, game: Game) -> None:
+        """Remove free text and private choices from a closed stateful game."""
+        if game.game_type == GameType.TRUTH_OR_DARE:
+            state = self._state_or_none(game)
+            if state is not None:
+                game.state = tod.scrub_state(state)
+        elif game.game_type == GameType.RED_GREEN_FLAG:
+            state = self._state_or_none(game)
+            if state is not None:
+                game.state = rgf.scrub_state(state)
+
+    async def _rgf_action_game(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+    ) -> tuple[Game, dict, datetime]:
+        """Load an active flag game and close an expired statement first.
+
+        A late choice must not land on a statement the clock already closed.
+        Applying the timeout here keeps both clients on the new statement and
+        turns the stale action into a retryable conflict.
+        """
+        game = await self._participant_game(db, session, game_id, lock=True)
+        if game.game_type != GameType.RED_GREEN_FLAG or game.status != GameStatus.ACTIVE:
+            raise self._unavailable()
         state = self._state_or_none(game)
-        if state is not None:
-            game.state = tod.scrub_state(state)
+        if state is None:
+            now = now_utc()
+            await self._abandon(game, db, reason="error", now=now)
+            raise self._unavailable()
+        now = now_utc()
+        if game.turn_deadline_at is not None and game.turn_deadline_at <= now:
+            completed = self._apply_rgf_timeout(game, state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result" if completed else "game.state",
+                {
+                    **self._view(game),
+                    **({"reason": "finished"} if completed else {}),
+                },
+            )
+            raise AppError(
+                "GAME_TURN_ENDED",
+                "That statement has ended. The next one is ready.",
+                status_code=409,
+            )
+        return game, state, now
+
+    def _apply_rgf_timeout(
+        self, game: Game, state: dict, now: datetime
+    ) -> bool:
+        """Record an expired statement as missed. Returns whether it completed."""
+        next_state = rgf.timeout_round(state)
+        game.moves = rgf.closed_rounds(next_state)
+        if rgf.is_complete(next_state):
+            self._mark_rgf_complete(game, next_state, now)
+            return True
+        game.state = next_state
+        self._set_rgf_turn(game, now)
+        return False
+
+    def _mark_rgf_complete(self, game: Game, state: dict, now: datetime) -> None:
+        """Erase statements and choices, then close with the reveal intact."""
+        game.state = rgf.scrub_state(state)
+        game.status = GameStatus.COMPLETED
+        game.winner_session_id = None
+        game.ended_at = now
+        game.turn_session_id = None
+        game.turn_deadline_at = None
+
+    def _set_rgf_turn(self, game: Game, now: datetime) -> None:
+        """Both people answer at once, so there is no single turn owner."""
+        game.turn_session_id = None
+        game.turn_deadline_at = now + timedelta(
+            seconds=self._settings.red_green_flag_round_seconds
+        )
 
     async def _tod_action_game(
         self,
@@ -775,7 +979,7 @@ class GameService:
         game.ended_at = now
         game.turn_session_id = None
         game.turn_deadline_at = None
-        self._scrub_tod(game)
+        self._scrub_game(game)
         await db.commit()
         await self._publish(
             game.match_id, "game.result", {**self._view(game), "reason": reason}
@@ -870,9 +1074,16 @@ class GameService:
         return AppError("GAME_PHASE", message, status_code=409)
 
     def _state_or_none(self, game: Game) -> dict | None:
-        state = tod.state_from_payload(
-            game.state, max_rounds=self._settings.truth_or_dare_rounds
-        )
+        if game.game_type == GameType.RED_GREEN_FLAG:
+            state = rgf.state_from_payload(
+                game.state, max_rounds=self._settings.red_green_flag_rounds
+            )
+        elif game.game_type == GameType.TRUTH_OR_DARE:
+            state = tod.state_from_payload(
+                game.state, max_rounds=self._settings.truth_or_dare_rounds
+            )
+        else:
+            return None
         if state is None:
             logger.error(
                 "stored game state is malformed",
@@ -891,11 +1102,12 @@ class GameService:
     def _view(self, game: Game) -> dict:
         board: list[int] = []
         truth_or_dare: TruthOrDareView | None = None
+        red_green_flag: RedGreenFlagView | None = None
         if game.game_type == GameType.CONNECT4:
             board = connect4.board_from_payload(game.board) or connect4.empty_board()
         else:
             state = self._state_or_none(game)
-            if state is not None:
+            if state is not None and game.game_type == GameType.TRUTH_OR_DARE:
                 truth_or_dare = TruthOrDareView(
                     tone=state["tone"],
                     round=state["round"],
@@ -913,6 +1125,34 @@ class GameService:
                     completed_rounds=state["completed_rounds"],
                     passes=state["passes"],
                 )
+            elif state is not None:
+                statement = rgf.current_statement(state)
+                complete = rgf.is_complete(state)
+                answered = [
+                    uuid.UUID(str(item["session_id"]))
+                    for item in state.get("choices") or []
+                    if isinstance(item, dict) and item.get("session_id")
+                ]
+                red_green_flag = RedGreenFlagView(
+                    round=state["round"],
+                    max_rounds=state["max_rounds"],
+                    phase=state["phase"],
+                    statement=(
+                        RedGreenFlagStatement(**statement)
+                        if statement is not None
+                        else None
+                    ),
+                    answered_session_ids=[] if complete else answered,
+                    # Both people answer privately. The running score stays
+                    # hidden until the last statement closes so nobody can
+                    # read the result from a mid-game frame.
+                    counted_rounds=state["counted_rounds"] if complete else 0,
+                    matched_rounds=state["matched_rounds"] if complete else 0,
+                    match_percentage=(
+                        state["match_percentage"] if complete else None
+                    ),
+                    results=rgf.results(state) if complete else [],
+                )
         return GameView(
             game_id=game.id,
             game=game.game_type,
@@ -927,6 +1167,7 @@ class GameService:
             started_at=game.started_at,
             ended_at=game.ended_at,
             truth_or_dare=truth_or_dare,
+            red_green_flag=red_green_flag,
         ).model_dump(mode="json")
 
     async def _publish(self, match_id: uuid.UUID, event: str, payload: dict) -> None:

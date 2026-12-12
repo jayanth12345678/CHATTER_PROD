@@ -1,4 +1,4 @@
-import { Flame, Gamepad2, HelpCircle, Sparkles } from "lucide-react";
+import { Flag, Flame, Gamepad2, HelpCircle, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { GameNudge, GameView, TodMode } from "../../lib/types";
 import { NudgeButton, todToneLabel } from "./TruthOrDare";
@@ -43,15 +43,30 @@ export function GameBar({
 }) {
   const [pending, setPending] = useState<string | null>(null);
   const tod = game?.game === "truth_or_dare" ? game.truth_or_dare ?? null : null;
+  const rgf =
+    game?.game === "red_green_flag" ? game.red_green_flag ?? null : null;
 
   useEffect(() => {
     setPending(null);
-  }, [game?.game_id, game?.status, tod?.phase, tod?.round, tod?.round_mode, error]);
+  }, [
+    game?.game_id,
+    game?.status,
+    tod?.phase,
+    tod?.round,
+    tod?.round_mode,
+    rgf?.phase,
+    rgf?.round,
+    error,
+  ]);
 
   if (!game) return null;
 
   const isMine = game.host_session_id === selfId;
-  const title = tod ? "Truth or Dare" : "Connect 4";
+  const title = tod
+    ? "Truth or Dare"
+    : rgf
+      ? "Red Flag / Green Flag"
+      : "Connect 4";
   const tone = tod ? todToneLabel(tod.tone) : null;
   const receivedNudge =
     nudge?.gameId === game.game_id && nudge.bySessionId !== selfId;
@@ -91,10 +106,36 @@ export function GameBar({
     );
   }
 
+  if (rgf && (game.status === "completed" || rgf.phase === "complete")) {
+    const percentage =
+      rgf.match_percentage === null ? null : `${rgf.match_percentage}% match`;
+    return (
+      <div className="game-invite is-active is-complete" role="status">
+        <Flag size={15} aria-hidden />
+        <span className="game-invite-copy">
+          Red Flag / Green Flag ·{" "}
+          {percentage ??
+            `${rgf.matched_rounds} of ${rgf.counted_rounds} matched`}
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            View recap
+          </button>
+        </span>
+      </div>
+    );
+  }
+
   if (game.status === "invited") {
     return (
       <div className="game-invite" role="status">
-        {tod ? <Sparkles size={15} aria-hidden /> : <Gamepad2 size={15} aria-hidden />}
+        {tod ? (
+          <Sparkles size={15} aria-hidden />
+        ) : rgf ? (
+          <Flag size={15} aria-hidden />
+        ) : (
+          <Gamepad2 size={15} aria-hidden />
+        )}
         <span className="game-invite-copy">
           {isMine ? (
             <>
@@ -147,7 +188,7 @@ export function GameBar({
 
   if (game.status !== "active") return null;
 
-  if (!tod) {
+  if (!tod && !rgf) {
     return (
       <div className="game-invite is-active" role="status">
         <Gamepad2 size={15} aria-hidden />
@@ -174,6 +215,94 @@ export function GameBar({
       </div>
     );
   }
+
+  if (rgf) {
+    const roundLabel = `Statement ${Math.min(rgf.round, rgf.max_rounds)} of ${rgf.max_rounds}`;
+    const myAnswered = Boolean(
+      selfId && rgf.answered_session_ids.includes(selfId),
+    );
+    const theirAnswered = rgf.answered_session_ids.some(
+      (sessionId) => sessionId !== selfId,
+    );
+
+    if (rgf.phase === "voting" && rgf.statement) {
+      return (
+        <div className="game-invite is-active is-prompt" role="status">
+          <Flag size={15} aria-hidden />
+          <span className="game-invite-copy">
+            <span className="game-bar-kicker">
+              {myAnswered
+                ? "Your answer is locked"
+                : theirAnswered
+                  ? `${partnerName} is locked in`
+                  : "Red flag or green flag?"}{" "}
+              · {roundLabel}
+            </span>
+            <span className="game-bar-prompt">
+              “{rgf.statement.text}”
+              <span className="game-bar-nudge">
+                {" "}
+                · <GameClock deadline={game.turn_deadline_at} urgentBelow={4} />
+              </span>
+            </span>
+          </span>
+          <span className="game-invite-actions">
+            {myAnswered ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={onOpen}
+              >
+                View panel
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={onOpen}
+              >
+                Answer in panel
+              </button>
+            )}
+            <button
+              type="button"
+              className="text-button"
+              disabled={Boolean(pending)}
+              onClick={() => act("leave", () => onLeave(game.game_id))}
+            >
+              End
+            </button>
+          </span>
+          {errorLine}
+        </div>
+      );
+    }
+
+    return (
+      <div className="game-invite is-active" role="status">
+        <Flag size={15} aria-hidden />
+        <span className="game-invite-copy">
+          Red Flag / Green Flag · {roundLabel} · next statement loading
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            Open game
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={Boolean(pending)}
+            onClick={() => act("leave", () => onLeave(game.game_id))}
+          >
+            End
+          </button>
+        </span>
+        {errorLine}
+      </div>
+    );
+  }
+
+  if (!tod) return null;
 
   const isGiver = tod.giver_session_id === selfId;
   const isTaker = tod.taker_session_id === selfId;

@@ -32,6 +32,7 @@ class ConnectionStatus(StrEnum):
 class GameType(StrEnum):
     CONNECT4 = "connect4"
     TRUTH_OR_DARE = "truth_or_dare"
+    RED_GREEN_FLAG = "red_green_flag"
 
 
 class GameStatus(StrEnum):

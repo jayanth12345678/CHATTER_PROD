@@ -29,6 +29,7 @@ from app.schemas import (
     GameAnswerPayload,
     GameChoosePayload,
     GameDrawPayload,
+    GameFlagPayload,
     GameIdPayload,
     GameInvitePayload,
     GameMovePayload,
@@ -395,6 +396,13 @@ async def _dispatch(
             assert isinstance(payload, GameVotePayload)
             async with get_session_factory()() as db:
                 await games.vote(db, session, payload.game_id, payload.format)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.flag":
+            assert isinstance(payload, GameFlagPayload)
+            async with get_session_factory()() as db:
+                await games.flag(db, session, payload.game_id, payload.choice)
             await connection.send_ack(client_seq, event_type)
             return True
 

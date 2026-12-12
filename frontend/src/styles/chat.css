@@ -4315,3 +4315,545 @@
   line-height: 1.4;
   color: var(--danger);
 }
+
+/* Red Flag / Green Flag ----------------------------------------------------- */
+
+.rgf-play {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.rgf-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 9px;
+}
+
+.rgf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--rose) 45%, var(--line));
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--rose) 22%, var(--surface)),
+    color-mix(in srgb, var(--mint) 24%, var(--surface))
+  );
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.rgf-badge svg {
+  color: var(--accent-deep);
+}
+
+.rgf-round {
+  font-size: 8.5px;
+  color: var(--ink-mute);
+}
+
+.rgf-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rgf-step {
+  width: 15px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  transition:
+    background 180ms var(--ease),
+    transform 180ms var(--ease);
+}
+
+.rgf-step.is-current {
+  background: var(--accent);
+  transform: scaleY(1.5);
+}
+
+.rgf-step.is-matched {
+  background: var(--success);
+}
+
+.rgf-step.is-different {
+  background: var(--rose);
+}
+
+.rgf-step.is-missed {
+  background: var(--line-strong);
+}
+
+.rgf-phase {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rgf-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px 20px 15px;
+  overflow: hidden;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 16px;
+  background:
+    linear-gradient(
+      118deg,
+      color-mix(in srgb, var(--rose) 16%, var(--surface)) 0%,
+      var(--surface) 46%,
+      color-mix(in srgb, var(--mint) 18%, var(--surface)) 100%
+    );
+  box-shadow: 3px 3px 0 var(--line-strong);
+}
+
+.rgf-card::before,
+.rgf-card::after {
+  position: absolute;
+  top: 13px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  content: "";
+  opacity: 0.65;
+}
+
+.rgf-card::before {
+  left: 14px;
+  background: var(--rose);
+}
+
+.rgf-card::after {
+  right: 14px;
+  background: var(--mint);
+}
+
+.rgf-card-kicker {
+  align-self: center;
+  font-size: 7.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.rgf-card p {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 3.2vw, 1.7rem);
+  font-weight: 560;
+  line-height: 1.28;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.rgf-card-foot {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  color: var(--ink-mute);
+}
+
+.rgf-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.rgf-choice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 160ms var(--ease),
+    box-shadow 160ms var(--ease),
+    border-color 160ms var(--ease),
+    background 160ms var(--ease);
+}
+
+.rgf-choice.is-red {
+  --rgf-tone: var(--rose);
+  --rgf-tone-ink: var(--danger);
+}
+
+.rgf-choice.is-green {
+  --rgf-tone: var(--mint);
+  --rgf-tone-ink: var(--success);
+}
+
+.rgf-choice:hover:not(:disabled) {
+  border-color: var(--rgf-tone-ink);
+  box-shadow: 3px 3px 0 var(--line-strong);
+  transform: translate(-1px, -2px);
+}
+
+.rgf-choice.is-picked {
+  border-color: var(--rgf-tone-ink);
+  background: color-mix(in srgb, var(--rgf-tone) 26%, var(--surface));
+}
+
+.rgf-choice:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.rgf-choice.is-picked:disabled {
+  opacity: 1;
+}
+
+.rgf-choice-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--rgf-tone) 26%, var(--surface));
+  color: var(--rgf-tone-ink);
+}
+
+.rgf-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rgf-choice-kicker {
+  font-size: 7px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.rgf-choice-copy strong {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 640;
+  line-height: 1.1;
+}
+
+.rgf-choice-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--rgf-tone-ink);
+}
+
+.rgf-vote-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rgf-vote-status > span,
+.rgf-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--ink-mute);
+}
+
+.rgf-vote-status > span.is-in,
+.rgf-lock.is-in {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--line));
+  color: var(--ink);
+}
+
+.rgf-footnote {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.45;
+  color: var(--ink-mute);
+}
+
+.rgf-footnote svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.rgf-invite-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0 2px;
+  text-align: center;
+}
+
+.rgf-invite-mark {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 50%;
+  background: linear-gradient(
+    130deg,
+    color-mix(in srgb, var(--rose) 32%, var(--surface)),
+    color-mix(in srgb, var(--mint) 36%, var(--surface))
+  );
+  color: var(--accent-deep);
+  box-shadow: 3px 3px 0 var(--line-strong);
+}
+
+.rgf-invite-body h3 {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+
+.rgf-invite-body > p {
+  max-width: 46ch;
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.rgf-invite-facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rgf-invite-facts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  font-size: 8.5px;
+}
+
+.rgf-invite-note {
+  margin: 2px 0 0;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--ink-mute);
+}
+
+.rgf-complete-body {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.rgf-reveal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 20px 16px 17px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 16px;
+  background:
+    radial-gradient(
+      circle at 20% 15%,
+      color-mix(in srgb, var(--rose) 24%, transparent),
+      transparent 42%
+    ),
+    radial-gradient(
+      circle at 82% 20%,
+      color-mix(in srgb, var(--mint) 26%, transparent),
+      transparent 44%
+    ),
+    var(--surface);
+  text-align: center;
+}
+
+.rgf-reveal-kicker {
+  font-size: 7.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.rgf-percent {
+  font-family: var(--font-display);
+  font-size: clamp(3rem, 11vw, 4rem);
+  font-weight: 560;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+.rgf-reveal-label {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  color: var(--accent-deep);
+}
+
+.rgf-reveal p {
+  max-width: 38ch;
+  margin: 5px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.rgf-recap-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.rgf-recap-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 9px 6px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-soft);
+}
+
+.rgf-recap-card strong {
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.rgf-recap-card span {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.rgf-results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.rgf-result {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-size: 8px;
+  color: var(--ink-mute);
+}
+
+.rgf-result.is-matched {
+  border-color: color-mix(in srgb, var(--success) 35%, var(--line));
+  color: var(--success);
+}
+
+.rgf-result.is-different {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
+  color: var(--danger);
+}
+
+.rgf-result.is-missed {
+  color: var(--ink-mute);
+}
+
+.rgf-recap-note {
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.45;
+  color: var(--ink-mute);
+}
+
+.rgf-phase-wait {
+  align-items: center;
+  gap: 7px;
+  padding: 24px 12px;
+  border: 1.5px dashed var(--line);
+  border-radius: 14px;
+  text-align: center;
+  color: var(--ink-mute);
+}
+
+.rgf-phase-wait h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.rgf-phase-wait p {
+  max-width: 40ch;
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+@media (max-width: 520px) {
+  .rgf-choices {
+    grid-template-columns: 1fr;
+  }
+
+  .rgf-card {
+    padding: 19px 15px 14px;
+  }
+
+  .rgf-card p {
+    font-size: 1.22rem;
+  }
+
+  .rgf-recap-grid {
+    gap: 6px;
+  }
+
+  .rgf-vote-status {
+    gap: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rgf-step,
+  .rgf-choice {
+    transition: none;
+  }
+}

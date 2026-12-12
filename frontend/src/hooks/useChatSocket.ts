@@ -23,6 +23,7 @@ import type {
   RatedPayload,
   RatingUiState,
   ReportCategory,
+  RgfChoice,
   SparkCreatedPayload,
   SparkNotice,
   TodFormat,
@@ -920,6 +921,14 @@ export function useChatSocket({
     [sendFrame],
   );
 
+  const submitFlag = useCallback(
+    (gameId: string, choice: RgfChoice) => {
+      setGameError(null);
+      return sendFrame("game.flag", { game_id: gameId, choice });
+    },
+    [sendFrame],
+  );
+
   const chooseCard = useCallback(
     (
       gameId: string,
@@ -1092,6 +1101,7 @@ export function useChatSocket({
     drawCard,
     voteFormat,
     resolveVote,
+    submitFlag,
     chooseCard,
     answerPrompt,
     passRound,

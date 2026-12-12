@@ -116,6 +116,13 @@ class Settings(BaseSettings):
     truth_or_dare_custom_max_chars: int = Field(default=180, ge=40, le=300)
     truth_or_dare_answer_max_chars: int = Field(default=500, ge=80, le=800)
     truth_or_dare_nudge_cooldown_seconds: int = Field(default=30, ge=5, le=300)
+
+    # Red Flag / Green Flag. Both people read the same curated statement for ten
+    # seconds and lock a private choice. Six statements keeps the reveal quick;
+    # the server advances as soon as both are in and records a missed statement
+    # when the clock expires, so an idle partner can never freeze the game.
+    red_green_flag_rounds: int = Field(default=6, ge=5, le=7)
+    red_green_flag_round_seconds: int = Field(default=10, ge=5, le=30)
     maintenance_interval_seconds: int = Field(default=60, ge=1, le=300)
 
     # Retention. The API runs the job once per UTC day at the configured hour;

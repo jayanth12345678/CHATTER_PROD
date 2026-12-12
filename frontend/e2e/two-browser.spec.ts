@@ -193,9 +193,72 @@ test("two anonymous people match, chat, play, and end safely", async ({
       todA.getByText("Your turn to choose", { exact: true }),
     ).toBeVisible();
 
-    // Ending is explicit and both people see the same result.
+    // Close Truth or Dare so the pair can start the third game. The other
+    // browser lands on the same erased recap, never a frozen prompt.
+    await todA.getByRole("button", { name: "End game" }).click();
+    await expect(todA).toHaveCount(0);
+    await expect(
+      todB.getByRole("button", { name: "Play again" }),
+    ).toBeVisible();
     await todB.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(todB).toHaveCount(0);
+
+    // Red Flag / Green Flag: both people read the same statement and lock a
+    // private answer inside the panel. The partner only sees that an answer
+    // arrived, never the choice. Six matching calls end at 100%.
+    await a.getByRole("button", { name: "Chat options" }).click();
+    await a
+      .getByRole("menuitem", { name: "Play Red Flag / Green Flag" })
+      .click();
+    await expect(
+      a.getByText(/Red Flag \/ Green Flag invite sent\. Waiting for/),
+    ).toBeVisible();
+    await expect(
+      b.getByText(`${nameA} invited you to Red Flag / Green Flag.`),
+    ).toBeVisible();
+    await b.getByRole("button", { name: "Accept" }).click();
+
+    const rgfA = a.getByRole("dialog", {
+      name: `Red Flag / Green Flag with ${nameB}`,
+    });
+    const rgfB = b.getByRole("dialog", {
+      name: `Red Flag / Green Flag with ${nameA}`,
+    });
+    await expect(rgfA).toBeVisible();
+    await expect(rgfB).toBeVisible();
+    await expect(rgfA.getByText("The statement")).toBeVisible();
+    await expect(rgfB.getByText("The statement")).toBeVisible();
+
+    for (let round = 1; round <= 6; round += 1) {
+      await expect(
+        rgfA.getByText(`Statement ${round} / 6`),
+      ).toBeVisible();
+      await expect(
+        rgfB.getByText(`Statement ${round} / 6`),
+      ).toBeVisible();
+      // A locks first; B must not see which flag A chose.
+      await rgfA.getByRole("button", { name: /Red flag/ }).click();
+      await expect(rgfB.getByText("Locked in")).toBeVisible();
+      await rgfB.getByRole("button", { name: /Red flag/ }).click();
+    }
+
+    await expect(rgfA.getByText("100%")).toBeVisible();
+    await expect(rgfB.getByText("100%")).toBeVisible();
+    await expect(rgfA.getByText("Same wavelength")).toBeVisible();
+    await expect(rgfB.getByText("Same wavelength")).toBeVisible();
+    await expect(
+      rgfA.getByText("You both answered 6 of 6 statements and matched on 6."),
+    ).toBeVisible();
+
+    // Closing the reveal leaves a quiet recap strip; it reopens the result.
+    await rgfA.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(rgfA).toHaveCount(0);
+    await a.getByRole("button", { name: "View recap" }).click();
+    await expect(rgfA.getByText("100%")).toBeVisible();
+    await rgfA.getByRole("button", { name: "Close", exact: true }).click();
+
+    await rgfB.getByRole("button", { name: "Close", exact: true }).click();
+
+    // Ending is explicit and both people see the same result.
     await b.getByRole("button", { name: "Chat options" }).click();
     await b.getByRole("menuitem", { name: "End chat" }).click();
     await expect(

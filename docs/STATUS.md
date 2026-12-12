@@ -27,12 +27,13 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Saved connections + streaks | ✅ v1 | private mutual keep, 3-link cap, online ring, UTC shared streak, report freeze/block sever |
 | Connect 4 | ✅ v1 | server-authoritative board, invite/accept/decline/move/leave, reconnect, turn timer, match-bound |
 | Truth or Dare | ✅ v2 | 5-second custom/curated vote, taker chooses truth/dare, alternating giver/taker prompts, in-panel Q&A, 72-card deck, auto-erase on end |
+| Red Flag / Green Flag | ✅ v1 | 6 statements × 10 s, private simultaneous red/green call, hidden-answer presence, match % at the end, auto-erase |
 | Moderation dashboard | ✅ v1 | internal Basic auth + CSRF, evidence snapshots, resolve/ban, audit trail, CLI fallback |
 | Turnstile bot check | ✅ | optional locally, mandatory in production; public site key via `/v1/config` |
 | Kill switches | ✅ | chat, matching, connections, games; safety actions never gated |
 | Observability | ✅ | `/health/*`, `/status`, token-protected `/metrics`, JSON logs, optional Sentry |
 | Backup / restore | ✅ | `ops/backup.ps1`, `ops/restore-drill.ps1`, verified drill |
-| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare v2/report/end; CI job configured |
+| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare v2/Red Flag Green Flag/report/end; CI job configured |
 | Load test | ✅ | documented local breaking point at 500–600 sockets |
 | Daily retention | ✅ | in-process daily sweep + manual CLI/dry run |
 | Campus/city launch seed | 📋 | operational checklist in `docs/RUNBOOK.md`; real invited people only |
@@ -42,6 +43,50 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Red Flag / Green Flag
+
+**Goal:** a fast, private compatibility game. Both people see the same
+relationship statement for ten seconds, privately call it a red flag or a green
+flag, and only learn how often they agreed at the end.
+
+**What shipped:**
+
+- **Six statements, ten seconds each.** The deck is server-owned and text-only.
+  `backend/app/games/red_green_flag.py` owns the 5–7 statement setting, the
+  curated deck, choice validation, timeout transitions and the scrub. Both
+  answers advance the round immediately; there is no turn owner
+  (`turn_session_id` stays `null`).
+- **Choices are private until the reveal.** `game.flag` is validated and stored
+  server-side. `RedGreenFlagView` exposes only `answered_session_ids`, so a
+  client can never see the partner's choice. Running totals are redacted:
+  `counted_rounds=0`, `matched_rounds=0`, `match_percentage=null`, `results=[]`
+  while any statement is open. The partner only sees “locked in”.
+- **Final recap.** Completion publishes the match percentage, matched/split/
+  missed counts and a per-statement result line. A statement only counts when
+  both people answered; a timeout records `missed` and a lone answer is not
+  scored. Closed games scrub the statement text, choices and seats but keep the
+  shared recap. Ending the conversation drops RGF state with Truth or Dare.
+- **Quiet chat integration.** One chat-menu entry, a compact strip (statement,
+  round, deadline, one route into the panel), and a modal for invite, voting and
+  recap. Report and block stay in the chat menu; `End game` is always reachable.
+- **Events and env.** `game.flag`; plus the existing invite/accept/decline/
+  leave/state/resolve lifecycle. `RED_GREEN_FLAG_ROUNDS=6` (5–7) and
+  `RED_GREEN_FLAG_ROUND_SECONDS=10`; no migration because `games.state` already
+  exists.
+- **Tests.** 16 pure rules tests plus 5 realtime tests (two sockets: privacy,
+  both-answer advance, missed timeout, recap scrub, conversation-end scrub).
+
+**Verified locally (2026-12-12):**
+
+- `ruff check app tests` clean.
+- Full backend suite: **177 passed in 167 s** against real Postgres `5434` +
+  Redis `6380`.
+- `npm run build` passes.
+- Playwright two-browser E2E: **1 passed (21.9 s)**, including six RGF rounds,
+  hidden partner choices, the 100% reveal, the recap strip and reopen.
 
 ---
 

@@ -64,12 +64,13 @@ Rules:
 | `chat.report` | `{"category":"...", "note":"...", "block":true\|false}` | yes | Ends the match, saves a moderation report, optionally blocks. |
 | `chat.block` | `{}` | yes | Ends the match and blocks the partner from future pairing. |
 | `vibe.rate` | `{"match_id":"uuid", "verdict":"would"\|"unsure"\|"no", "tags":["funny","kind"]}` | yes | Post-chat note. `tags` is optional, 0–2 curated slugs. Idempotent per match. |
-| `game.invite` | `{"game":"connect4"\|"truth_or_dare", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/board per match. `tone` is required for Truth or Dare and ignored for Connect 4. |
-| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board. Connect 4 gives the host the first move. Truth or Dare starts a 5-second format vote. |
+| `game.invite` | `{"game":"connect4"\|"truth_or_dare"\|"red_green_flag", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/board per match. `tone` is required for Truth or Dare and must be absent for Connect 4 and Red Flag / Green Flag. |
+| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board. Connect 4 gives the host the first move. Truth or Dare starts a 5-second format vote. Red Flag / Green Flag starts the first 10-second statement. |
 | `game.decline` | `{"game_id":"uuid"}` | yes | Only the invited guest; closes the invite without touching the chat. |
 | `game.move` | `{"game_id":"uuid", "column":0}` | yes | Connect 4 only. Column 0–6. The server owns the board, turn order and win detection. |
 | `game.vote` | `{"game_id":"uuid", "format":"custom"\|"curated"}` | yes | Truth or Dare only, during `mode_vote`. Each person votes once and cannot change it. Both the same wins; different votes are decided by whoever voted first. A lone vote wins at the deadline; no votes means `curated`. |
-| `game.resolve` | `{"game_id":"uuid"}` | yes | Truth or Dare only. A safe client nudge after the 5-second vote deadline. The server ignores it before the deadline or outside `mode_vote`, so calling it twice is harmless. |
+| `game.flag` | `{"game_id":"uuid", "choice":"red"\|"green"}` | yes | Red Flag / Green Flag only, during `voting`. Each person locks one private choice per statement. Repeating the same choice is idempotent; changing it is rejected. The choice is never echoed to the partner. When both are in, the server advances immediately. |
+| `game.resolve` | `{"game_id":"uuid"}` | yes | A safe client nudge at a deadline. Truth or Dare: resolve the 5-second format vote. Red Flag / Green Flag: close the 10-second statement if it is still open. The server ignores it before the deadline or outside the matching phase, so calling it twice is harmless. |
 | `game.draw` | `{"game_id":"uuid", "mode":"truth"\|"dare"}` | yes | Truth or Dare only, during `choosing`. The taker picks truth or dare. A `curated` game deals three cards for the giver; a `custom` game opens the giver's writing box. Moves to `giving`. |
 | `game.choose` | `{"game_id":"uuid", "prompt_id":"uuid"}` or `{"game_id":"uuid", "custom_text":"..."}` | yes | Truth or Dare only, during `giving`. Curated: the giver picks one dealt card. Custom: the giver writes the prompt (1–180 characters, no links/handles/contact details). Moves to `answering`. |
 | `game.answer` | `{"game_id":"uuid", "text":"..."}` | yes | Truth or Dare only, during `answering`. Only the taker may answer. The answer is 1–500 characters, stays inside the game panel, and closes the round; roles swap and the next round opens with a new choice. No links/handles/contact details. |
@@ -101,8 +102,8 @@ Rules:
 | `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
 | `connection.ready` | `{connection_id, match_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. `match_id` is the Spark's source match. |
 | `game.invited` | `GameView` | A fresh invite. Both people receive it; the guest can accept or decline. |
-| `game.started` | `GameView` | The guest accepted. Connect 4 starts the board; Truth or Dare enters `mode_vote`. |
-| `game.state` | `GameView` | A vote, format lock, truth/dare choice, card, prompt, answer, pass or timeout was accepted. Both people receive the new state. |
+| `game.started` | `GameView` | The guest accepted. Connect 4 starts the board; Truth or Dare enters `mode_vote`; Red Flag / Green Flag opens its first 10-second statement. |
+| `game.state` | `GameView` | A vote, format lock, truth/dare choice, card, prompt, answer, pass, flag choice or timeout was accepted. Both people receive the new state. A Red Flag / Green Flag state never carries either person's choice for the open statement. |
 | `game.nudged` | `{game_id, by_session_id}` | Truth or Dare only. A nudge from the other person; clients ignore their own. |
 | `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The game closed or completed. Custom prompts and answers are already scrubbed from the stored state. The conversation continues. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
@@ -127,22 +128,24 @@ Common shape for both games (Connect 4 example):
   "turn_deadline_at": "2026-12-11T18:00:00Z",
   "started_at": "2026-12-11T17:58:00Z",
   "ended_at": null,
-  "truth_or_dare": null
+  "truth_or_dare": null,
+  "red_green_flag": null
 }
 ```
 
 `status` is `invited`, `active`, `won`, `draw`, `declined`, `abandoned` or
-`completed` (Truth or Dare only). The client never sends a board, prompt text
-for a dealt card, or a winner.
+`completed` (Truth or Dare and Red Flag / Green Flag). The client never sends a
+board, prompt text for a dealt card, a flag choice, or a winner.
 
 #### Connect 4
 
 `board` is 42 integers, row-major from the bottom row: index `row * 7 + column`,
-`0` empty, `1` host, `2` guest. `truth_or_dare` is `null`.
+`0` empty, `1` host, `2` guest. `truth_or_dare` and `red_green_flag` are `null`.
 
 #### Truth or Dare
 
-`board` is `[]`, `winner_session_id` is `null`, and `truth_or_dare` carries the
+`board` is `[]`, `winner_session_id` is `null`, `red_green_flag` is `null`, and
+`truth_or_dare` carries the
 authoritative game. A game has a **format** and each round has a **kind**:
 
 - `format` is `custom` (the giver writes the prompt) or `curated` (the server
@@ -231,6 +234,57 @@ custom prompts, answers and the transcript from `games.state` before publishing
 the result. The recap is counts only; nothing is kept for the chat or a later
 reconnect. A completed game is not ranked and never changes rating or Spark
 eligibility.
+
+#### Red Flag / Green Flag
+
+`board` is `[]`, `winner_session_id` is `null`, `truth_or_dare` is `null`, and
+`red_green_flag` carries the authoritative game:
+
+```json
+{
+  "round": 2,
+  "max_rounds": 6,
+  "phase": "voting",
+  "statement": {
+    "id": "rgf-07",
+    "text": "They apologise without adding a 'but'."
+  },
+  "answered_session_ids": ["uuid"],
+  "counted_rounds": 1,
+  "matched_rounds": 0,
+  "match_percentage": null,
+  "results": []
+}
+```
+
+`phase` is `voting` or `complete`. A game is six short relationship-behaviour
+statements by default (configurable from 5 to 7). Both people see the same
+statement at the same time and have 10 seconds to privately lock **red flag** or
+**green flag** with `game.flag`.
+
+- The server advances as soon as both choices are in. `answered_session_ids`
+  says who has locked in, never what they chose. The open statement is the only
+  statement text in the view.
+- If the deadline passes first, the round is recorded as `missed` and does not
+  count toward the score. A late choice receives `GAME_TURN_ENDED` and the new
+  state. Clients may call `game.resolve` at the deadline; the server checks the
+  stored deadline and ignores early calls.
+- `counted_rounds` is the number of statements where both people answered.
+  `matched_rounds` and `match_percentage` stay hidden (0 and `null`) until
+  `phase` is `complete`, so the result is a reveal, not a running score.
+- On completion, `match_percentage` is `round(100 * matched_rounds /
+  counted_rounds)`, or `null` when nobody answered both sides of any statement.
+  `results` has one entry per statement: `matched`, `different` or `missed`.
+  `statement` is `null`.
+- The curated deck is server-owned. No free text, links, photos, or contact
+  details enter this game, and no choice, statement text, or partial score is
+  published to the partner while the game is open.
+
+The game is unranked and never changes rating or Spark eligibility. On
+completion, leave, decline, expiry, an error, or when the conversation ends, the
+server scrubs the statement text, the private choices, and the seats from
+`games.state` before publishing the result. The recap keeps `max_rounds`,
+`counted_rounds`, `matched_rounds`, `match_percentage` and `results` only.
 
 ### Partner object
 
@@ -369,6 +423,7 @@ render immediately and are replaced when the server echo arrives.
 | `GAME_OPTION_INVALID` | no | Unknown mode or format option. |
 | `GAME_VOTE_INVALID` | no | Duplicate, changed, or non-participant vote. |
 | `GAME_VOTE_CLOSED` | no | The five-second format vote already resolved. |
+| `GAME_CHOICE_INVALID` | no | Duplicate, changed, or unknown red/green choice. |
 | `GAME_PROMPT_INVALID` | no | Custom prompt is empty, too long, or carries a link/handle/contact detail. |
 | `GAME_ANSWER_INVALID` | no | Answer is empty, too long, or carries a link/handle/contact detail. |
 | `GAME_TURN_ENDED` | yes | The deadline closed that turn; render the new state. |

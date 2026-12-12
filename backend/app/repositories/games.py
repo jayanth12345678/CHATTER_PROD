@@ -95,10 +95,11 @@ class GameRepository:
     ) -> None:
         """Called when the conversation ends; a board cannot outlive its room.
 
-        Truth or Dare stores prompt/answer text in its state JSON. When the
-        room closes there is no game left to reconnect to, so the whole state
-        is dropped rather than kept. Connect 4 keeps its board for the audit
-        trail because it contains no free text.
+        Truth or Dare stores prompt/answer text in its state JSON, and Red Flag
+        / Green Flag stores statement text and private choices. When the room
+        closes there is no game left to reconnect to, so those states are
+        dropped rather than kept. Connect 4 keeps its board for the audit trail
+        because it contains no free text.
         """
         await self._db.execute(
             update(Game)
@@ -112,7 +113,12 @@ class GameRepository:
                 turn_session_id=None,
                 turn_deadline_at=None,
                 state=case(
-                    (Game.game_type == GameType.TRUTH_OR_DARE, None),
+                    (
+                        Game.game_type.in_(
+                            [GameType.TRUTH_OR_DARE, GameType.RED_GREEN_FLAG]
+                        ),
+                        None,
+                    ),
                     else_=Game.state,
                 ),
             )
