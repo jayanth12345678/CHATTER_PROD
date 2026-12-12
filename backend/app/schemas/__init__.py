@@ -611,6 +611,96 @@ class NeverHaveIEverView(BaseModel):
     history: list[NeverHaveIEverRound]
 
 
+class DoodleStrokeView(BaseModel):
+    """One committed stroke. Points are normalised to a 1000×1000 paper."""
+
+    id: int = Field(ge=0)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    width: int = Field(ge=1, le=40)
+    tool: Literal["pen", "eraser"]
+    points: list[tuple[int, int]]
+
+
+class DoodleGuessView(BaseModel):
+    """One guess in the round feed. A correct guess closes the round."""
+
+    session_id: UUID
+    text: str = Field(min_length=1, max_length=40)
+    correct: bool
+
+
+class DoodleRoundView(BaseModel):
+    """A neutral closed round. The word and the drawing do not survive here."""
+
+    round: int = Field(ge=1, le=20)
+    result: Literal["guessed", "missed"]
+    artist_session_id: UUID
+    guessed_by_session_id: UUID | None
+    points: int = Field(ge=0, le=150)
+    guesses: int = Field(ge=0, le=40)
+    seconds: int = Field(ge=0, le=120)
+
+
+class GuessTheDrawingView(BaseModel):
+    """The authoritative round. `word` is only set for the artist or the reveal."""
+
+    round: int = Field(ge=1, le=20)
+    max_rounds: int = Field(ge=2, le=6)
+    phase: Literal["drawing", "reveal", "complete"]
+    artist_session_id: UUID
+    guesser_session_id: UUID
+    category: str | None = Field(default=None, max_length=24)
+    word: str | None = Field(default=None, max_length=40)
+    word_length: int = Field(ge=0, le=40)
+    hint: str = Field(default="", max_length=120)
+    strokes: list[DoodleStrokeView]
+    guesses: list[DoodleGuessView]
+    host_score: int = Field(ge=0)
+    guest_score: int = Field(ge=0)
+    reveal_reason: Literal["guessed", "missed", "skipped"] | None
+    guessed_by_session_id: UUID | None
+    round_points: int = Field(ge=0, le=150)
+    history: list[DoodleRoundView]
+
+
+DoodleCoordinate = Annotated[int, Field(ge=0, le=1000)]
+DoodlePoint = tuple[DoodleCoordinate, DoodleCoordinate]
+
+
+class GameDoodleRoundPayload(BaseModel):
+    """A doodle action carries its round so a stale tap cannot hit the next one."""
+
+    game_id: UUID
+    round: int = Field(strict=True, ge=1, le=20)
+
+
+class GameDoodleLivePayload(GameDoodleRoundPayload):
+    """A transient chunk of the stroke currently under the artist's pointer."""
+
+    stroke_id: int = Field(strict=True, ge=0, le=5000)
+    seq: int = Field(strict=True, ge=0, le=100000)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    width: int = Field(strict=True, ge=1, le=40)
+    tool: Literal["pen", "eraser"]
+    points: list[DoodlePoint] = Field(min_length=1, max_length=120)
+
+
+class GameDoodleStrokePayload(GameDoodleRoundPayload):
+    """One completed stroke. It is stored and replayed after a reconnect."""
+
+    stroke_id: int = Field(strict=True, ge=0, le=5000)
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+    width: int = Field(strict=True, ge=1, le=40)
+    tool: Literal["pen", "eraser"]
+    points: list[DoodlePoint] = Field(min_length=1, max_length=600)
+
+
+class GameDoodleGuessPayload(GameDoodleRoundPayload):
+    """One guess at the artist's secret word."""
+
+    text: str = Field(min_length=2, max_length=40)
+
+
 class GameInvitePayload(BaseModel):
     game: GameType = GameType.CONNECT4
     tone: TodTone | None = None
@@ -707,7 +797,8 @@ class GameAnswerPayload(BaseModel):
 class GameView(BaseModel):
     """Authoritative game state. Connect 4 and Tic Tac Toe use `board`; Truth or
     Dare uses `truth_or_dare`; Red Flag / Green Flag uses `red_green_flag`; One
-    Truth, Two Lies uses `two_lies`; Never Have I Ever uses `never_have_i_ever`."""
+    Truth, Two Lies uses `two_lies`; Never Have I Ever uses `never_have_i_ever`;
+    Guess the Drawing uses `guess_the_drawing`."""
 
     game_id: UUID
     game: GameType
@@ -725,6 +816,7 @@ class GameView(BaseModel):
     red_green_flag: RedGreenFlagView | None = None
     two_lies: TwoLiesView | None = None
     never_have_i_ever: NeverHaveIEverView | None = None
+    guess_the_drawing: GuessTheDrawingView | None = None
 
 
 class ModerationReportView(BaseModel):
@@ -810,6 +902,14 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "game.answer": GameAnswerPayload,
     "game.pass": GameIdPayload,
     "game.nudge": GameIdPayload,
+    "game.doodle.live": GameDoodleLivePayload,
+    "game.doodle.stroke": GameDoodleStrokePayload,
+    "game.doodle.undo": GameDoodleRoundPayload,
+    "game.doodle.clear": GameDoodleRoundPayload,
+    "game.doodle.guess": GameDoodleGuessPayload,
+    "game.doodle.skip": GameDoodleRoundPayload,
+    "game.doodle.next": GameDoodleRoundPayload,
+    "game.doodle.peek": GameDoodleRoundPayload,
     "game.leave": GameIdPayload,
 }
 
@@ -839,6 +939,13 @@ ACKED_EVENTS = frozenset(
         "game.answer",
         "game.pass",
         "game.nudge",
+        "game.doodle.stroke",
+        "game.doodle.undo",
+        "game.doodle.clear",
+        "game.doodle.guess",
+        "game.doodle.skip",
+        "game.doodle.next",
+        "game.doodle.peek",
         "game.leave",
     }
 )

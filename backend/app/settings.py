@@ -139,6 +139,17 @@ class Settings(BaseSettings):
     never_have_i_ever_rounds: int = Field(default=8, ge=3, le=10)
     never_have_i_ever_answer_seconds: int = Field(default=20, ge=10, le=60)
     never_have_i_ever_reveal_seconds: int = Field(default=12, ge=5, le=30)
+
+    # Guess the Drawing. Four rounds keeps the drawing session short; the
+    # secret word only goes to the artist, and live stroke chunks are relayed
+    # without a database write. The separate high limit is for pointer chunks,
+    # not for guesses or round actions.
+    doodle_rounds: int = Field(default=4, ge=2, le=6)
+    doodle_drawing_seconds: int = Field(default=60, ge=30, le=120)
+    doodle_reveal_seconds: int = Field(default=6, ge=3, le=15)
+    doodle_stroke_rate_limit: int = Field(default=1800, ge=120, le=6000)
+    doodle_stroke_rate_window_seconds: int = Field(default=60, ge=10, le=300)
+
     maintenance_interval_seconds: int = Field(default=60, ge=1, le=300)
 
     # Retention. The API runs the job once per UTC day at the configured hour;

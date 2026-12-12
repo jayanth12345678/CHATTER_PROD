@@ -81,6 +81,14 @@ Rules:
 | `game.answer` | `{"game_id":"uuid", "text":"..."}` | yes | Truth or Dare only, during `answering`. Only the taker may answer. The answer is 1–500 characters, stays inside the game panel, and closes the round; roles swap and the next round opens with a new choice. No links/handles/contact details. |
 | `game.pass` | `{"game_id":"uuid"}` | yes | Truth or Dare only, during `answering`. The taker passes privately. No penalty; the round closes and roles swap. |
 | `game.nudge` | `{"game_id":"uuid"}` | yes | Truth or Dare only. Sends a gentle `game.nudged` event to the other person. Rate-limited to once every 30 s. |
+| `game.doodle.live` | `{"game_id":"uuid", "round":1, "stroke_id":0, "seq":0, "color":"#17160f", "width":8, "tool":"pen", "points":[[120,240],[132,251]]}` | yes | Guess the Drawing only, while the artist is drawing. A transient chunk of the stroke in progress. It is relayed to the room but never stored, so a reconnect only restores completed strokes. `stroke_id` is unique per round and `seq` orders the chunks. Points are normalised integers 0–1000 on both axes. |
+| `game.doodle.stroke` | `{"game_id":"uuid", "round":1, "stroke_id":0, "color":"#17160f", "width":8, "tool":"pen", "points":[[120,240], ...]}` | yes | Guess the Drawing only. Commits one completed stroke (1–600 points). Only the artist may draw. The stored stroke survives reconnect and is replayed on the partner's canvas. Duplicate stroke ids are idempotent. |
+| `game.doodle.undo` | `{"game_id":"uuid", "round":1}` | yes | Guess the Drawing only, during `drawing`. Removes the artist's last committed stroke. Only the artist may undo. |
+| `game.doodle.clear` | `{"game_id":"uuid", "round":1}` | yes | Guess the Drawing only, during `drawing`. Clears every committed stroke. Only the artist may clear. |
+| `game.doodle.guess` | `{"game_id":"uuid", "round":1, "text":"pizza"}` | yes | Guess the Drawing only, during `drawing`. Only the guesser may guess. The server normalises the text and checks it against the secret word and its aliases; a client can never claim a win. A correct guess closes the round immediately. |
+| `game.doodle.skip` | `{"game_id":"uuid", "round":1}` | yes | Guess the Drawing only, during `drawing`. The artist gives up on the word; the round closes as missed and the reveal opens. |
+| `game.doodle.next` | `{"game_id":"uuid", "round":1}` | yes | Guess the Drawing only, during `reveal`. Either person advances without waiting for the reveal clock. A stale round is a harmless conflict. |
+| `game.doodle.peek` | `{"game_id":"uuid", "round":1}` | yes | Guess the Drawing only. The artist asks for the secret word on their own connection. The server replies with a targeted `game.doodle.word` event; the word is never placed in a room event before the reveal. Rate-limited. |
 | `game.leave` | `{"game_id":"uuid"}` | yes | Either participant ends the open invite or game at any time. The chat is unaffected. |
 
 ### Report categories
@@ -107,10 +115,15 @@ Rules:
 | `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
 | `connection.ready` | `{connection_id, match_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. `match_id` is the Spark's source match. |
 | `game.invited` | `GameView` | A fresh invite. Both people receive it; the guest can accept or decline. |
-| `game.started` | `GameView` | The guest accepted. Connect 4 and Tic Tac Toe start their board with the host to move; Truth or Dare enters `mode_vote`; Red Flag / Green Flag opens its first 10-second statement; One Truth, Two Lies opens its first writing round; Never Have I Ever opens its first answering round. |
-| `game.state` | `GameView` | A column or cell, vote, format lock, truth/dare choice, card, prompt, answer, pass, flag choice, statement set, guess, Never Have I Ever answer or next-prompt action, or timeout was accepted. Both people receive the new state. A Red Flag / Green Flag state never carries either person's choice for the open statement, a One Truth, Two Lies writing state never carries either person's sentences, and a Never Have I Ever answering state never carries either person's answer. |
+| `game.started` | `GameView` | The guest accepted. Connect 4 and Tic Tac Toe start their board with the host to move; Truth or Dare enters `mode_vote`; Red Flag / Green Flag opens its first 10-second statement; One Truth, Two Lies opens its first writing round; Never Have I Ever opens its first answering round; Guess the Drawing opens round one with the host as the artist. The invite and shared state never carry the secret word. |
+| `game.state` | `GameView` | A column or cell, vote, format lock, truth/dare choice, card, prompt, answer, pass, flag choice, statement set, guess, Never Have I Ever answer or next-prompt action, doodle guess/skip/next/timeout, or other accepted action produced a new state. Both people receive the new state. A Red Flag / Green Flag state never carries either person's choice for the open statement, a One Truth, Two Lies writing state never carries either person's sentences, a Never Have I Ever answering state never carries either person's answer, and a Guess the Drawing drawing state never carries the secret word. |
 | `game.nudged` | `{game_id, by_session_id}` | Truth or Dare only. A nudge from the other person; clients ignore their own. |
-| `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The game closed or completed. Custom prompts and answers are already scrubbed from the stored state. The conversation continues. |
+| `game.doodle.live` | `{game_id, round, stroke_id, seq, color, width, tool, points, author_session_id}` | Guess the Drawing only. The artist's in-progress stroke chunk. Transient: never stored, so a refresh mid-stroke loses only that unfinished stroke. Clients ignore their own echo. |
+| `game.doodle.stroke` | `{game_id, round, stroke_id, color, width, tool, points, author_session_id}` | Guess the Drawing only. A completed stroke is now part of the authoritative drawing. Clients ignore their own echo because they already drew it locally; the partner replaces the matching live draft with this final stroke. |
+| `game.doodle.undo` | `{game_id, round, stroke_id}` | Guess the Drawing only. The artist removed one committed stroke. Clients remove the matching stroke from their canvas. |
+| `game.doodle.clear` | `{game_id, round}` | Guess the Drawing only. The artist cleared the canvas. Clients clear every stroke. |
+| `game.doodle.word` | `{game_id, round, word, category}` | Guess the Drawing only. Targeted at the artist's own connection, never the room. Carries the secret word while the artist is drawing. It is also included in the artist's reconnect snapshot. |
+| `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The game closed or completed. Custom prompts, answers, drawings, guesses and secret words are already scrubbed from the stored state. The conversation continues. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
 | `error` | `{code, message, retryable, for_seq?, retry_after_ms?}` | Never closes unless documented. |
 | `session.replaced` | `{replaced_by, connection_id}` | Internal pub/sub event. The stale socket closes `4005`. New sockets ignore it. |
@@ -136,16 +149,19 @@ Common shape for all in-chat games (Connect 4 example):
   "truth_or_dare": null,
   "red_green_flag": null,
   "two_lies": null,
-  "never_have_i_ever": null
+  "never_have_i_ever": null,
+  "guess_the_drawing": null
 }
 ```
 
 `status` is `invited`, `active`, `won`, `draw`, `declined`, `abandoned` or
 `completed` (Truth or Dare, Red Flag / Green Flag, One Truth, Two Lies and
-Never Have I Ever). `won` and `draw` close a board game (Connect 4 or Tic Tac
-Toe); `completed` closes a cooperative game. The client never sends a board,
-prompt text for a dealt card, a flag choice, two-lies statement text for someone
-else, a Never Have I Ever answer for the partner, or a winner.
+Never Have I Ever). `won` and `draw` close a board game (Connect 4, Tic Tac
+Toe, or Guess the Drawing) — Guess the Drawing uses the same statuses for its
+points result, with `winner_session_id` set for a win and `null` for a tie;
+`completed` closes a cooperative game. The client never sends a board, prompt
+text for a dealt card, a flag choice, two-lies statement text for someone else,
+a Never Have I Ever answer for the partner, a drawing winner, or a secret word.
 
 #### Connect 4
 
@@ -164,6 +180,66 @@ Every move is one `game.cell` with a single square. The server rejects an
 occupied square with `GAME_CELL_TAKEN`, rejects a move by the person whose turn
 it is not with `GAME_NOT_YOUR_TURN`, and detects three in a row or a full-board
 draw. The client can request a square, never a winner or a board.
+
+#### Guess the Drawing
+
+`board` is `[]`, `truth_or_dare`, `red_green_flag`, `two_lies` and
+`never_have_i_ever` are `null`, and `guess_the_drawing` carries the
+authoritative round. The host draws first, then the guest, alternating for four
+rounds by default. Each round has three phases:
+
+- `drawing` — the artist sees the secret word, draws on a shared canvas and may
+  undo or clear. The guesser sees the same canvas plus a category, the letter
+  count and a partial hint (the first letters appear halfway through), and
+  types guesses. The word is never in the shared `GameView` during this phase.
+- `reveal` — the word, the result and the points are visible to both. Either
+  person may advance immediately; the server advances at the deadline.
+- `complete` — the final scores. This state is scrubbed of drawings, guesses
+  and words before it is stored or published, and the outer game status becomes
+  `won` or `draw`.
+
+```json
+{
+  "round": 1,
+  "max_rounds": 4,
+  "phase": "drawing",
+  "artist_session_id": "uuid",
+  "guesser_session_id": "uuid",
+  "category": "Food",
+  "word": null,
+  "word_length": 5,
+  "hint": "_ _ _ _ _",
+  "strokes": [
+    {
+      "id": 0,
+      "color": "#17160f",
+      "width": 8,
+      "tool": "pen",
+      "points": [[120, 240], [128, 252]]
+    }
+  ],
+  "guesses": [
+    { "session_id": "uuid", "text": "burger", "correct": false }
+  ],
+  "host_score": 0,
+  "guest_score": 0,
+  "reveal_reason": null,
+  "guessed_by_session_id": null,
+  "round_points": 0,
+  "history": []
+}
+```
+
+The shared `word` is `null` while the artist is drawing; it carries the answer
+during `reveal`. The artist's own reconnect snapshot may include `word` while
+drawing because it is addressed to that one socket. The client never sends a
+word, a winning result, or a completed drawing for the partner.
+
+A correct guess scores `100` plus up to `50` speed points, so a fast guess can
+reach `150`; a missed or skipped round scores nothing. The artist rotates every
+round and the higher total wins. A draw is possible. The secret word,
+completed strokes, guesses and per-round words are erased when the game ends;
+only the neutral round results and scores remain.
 
 #### Truth or Dare
 

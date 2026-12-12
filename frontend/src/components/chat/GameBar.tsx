@@ -5,6 +5,7 @@ import {
   Heart,
   HelpCircle,
   ListChecks,
+  Paintbrush,
   Pencil,
   Sparkles,
 } from "lucide-react";
@@ -59,6 +60,10 @@ export function GameBar({
   const tl = game?.game === "two_lies" ? game.two_lies ?? null : null;
   const nhie =
     game?.game === "never_have_i_ever" ? game.never_have_i_ever ?? null : null;
+  const doodle =
+    game?.game === "guess_the_drawing"
+      ? game.guess_the_drawing ?? null
+      : null;
   const ttt = game?.game === "tic_tac_toe" ? game : null;
 
   useEffect(() => {
@@ -76,6 +81,8 @@ export function GameBar({
     tl?.round,
     nhie?.phase,
     nhie?.round,
+    doodle?.phase,
+    doodle?.round,
     error,
   ]);
 
@@ -90,9 +97,11 @@ export function GameBar({
         ? "One Truth, Two Lies"
         : nhie
           ? "Never Have I Ever"
-          : ttt
-            ? "Tic Tac Toe"
-            : "Connect 4";
+          : doodle
+            ? "Guess the Drawing"
+            : ttt
+              ? "Tic Tac Toe"
+              : "Connect 4";
   const tone = tod
     ? todToneLabel(tod.tone)
     : nhie
@@ -218,6 +227,27 @@ export function GameBar({
     );
   }
 
+  if (doodle && (game.status === "won" || game.status === "draw")) {
+    const mine = isMine ? doodle.host_score : doodle.guest_score;
+    const theirs = isMine ? doodle.guest_score : doodle.host_score;
+    const headline =
+      mine === theirs ? "a draw" : mine > theirs ? "you won" : `${partnerName} won`;
+    return (
+      <div className="game-invite is-active is-complete" role="status">
+        <Paintbrush size={15} aria-hidden />
+        <span className="game-invite-copy">
+          Guess the Drawing · {headline} · you {mine} ·{" "}
+          <strong>{partnerName}</strong> {theirs}
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            View results
+          </button>
+        </span>
+      </div>
+    );
+  }
+
   if (game.status === "invited") {
     return (
       <div className="game-invite" role="status">
@@ -229,6 +259,8 @@ export function GameBar({
           <ListChecks size={15} aria-hidden />
         ) : nhie ? (
           <Heart size={15} aria-hidden />
+        ) : doodle ? (
+          <Paintbrush size={15} aria-hidden />
         ) : ttt ? (
           <Pencil size={15} aria-hidden />
         ) : (
@@ -285,6 +317,89 @@ export function GameBar({
   }
 
   if (game.status !== "active") return null;
+
+  if (doodle) {
+    const roundLabel = `Round ${Math.min(doodle.round, doodle.max_rounds)} of ${doodle.max_rounds}`;
+    const amArtist = doodle.artist_session_id === selfId;
+    const mine = isMine ? doodle.host_score : doodle.guest_score;
+    const theirs = isMine ? doodle.guest_score : doodle.host_score;
+
+    if (doodle.phase === "reveal") {
+      return (
+        <div className="game-invite is-active is-prompt" role="status">
+          <Paintbrush size={15} aria-hidden />
+          <span className="game-invite-copy">
+            <span className="game-bar-kicker">
+              {doodle.reveal_reason === "guessed"
+                ? "They got it"
+                : doodle.reveal_reason === "skipped"
+                  ? "The artist gave up"
+                  : "Nobody got it"}{" "}
+              · {roundLabel}
+              <span className="game-bar-nudge">
+                {" "}
+                · <GameClock deadline={game.turn_deadline_at} urgentBelow={3} />
+              </span>
+            </span>
+            <span className="game-bar-prompt">
+              The word was “{doodle.word ?? "—"}” · you {mine} ·{" "}
+              <strong>{partnerName}</strong> {theirs}
+            </span>
+          </span>
+          <span className="game-invite-actions">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+              See the reveal
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              disabled={Boolean(pending)}
+              onClick={() => act("leave", () => onLeave(game.game_id))}
+            >
+              End
+            </button>
+          </span>
+          {errorLine}
+        </div>
+      );
+    }
+
+    return (
+      <div className="game-invite is-active is-prompt" role="status">
+        <Paintbrush size={15} aria-hidden />
+        <span className="game-invite-copy">
+          <span className="game-bar-kicker">
+            {amArtist
+              ? "Your turn to draw"
+              : `${partnerName} is drawing`} · {roundLabel}
+            <span className="game-bar-nudge">
+              {" "}
+              · <GameClock deadline={game.turn_deadline_at} urgentBelow={10} />
+            </span>
+          </span>
+          <span className="game-bar-prompt">
+            {amArtist
+              ? "Open the canvas and sketch the secret word."
+              : "Open the canvas, watch the lines and guess the word."}
+          </span>
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-primary btn-sm" onClick={onOpen}>
+            {amArtist ? "Open canvas" : "Guess now"}
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={Boolean(pending)}
+            onClick={() => act("leave", () => onLeave(game.game_id))}
+          >
+            End
+          </button>
+        </span>
+        {errorLine}
+      </div>
+    );
+  }
 
   if (!tod && !rgf && !tl && !nhie) {
     return (

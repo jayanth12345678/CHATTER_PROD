@@ -9,6 +9,7 @@ import {
   Link2,
   ListChecks,
   MoreHorizontal,
+  Paintbrush,
   Pencil,
   ShieldCheck,
   Sparkles,
@@ -24,6 +25,10 @@ import { formatDuration } from "../../lib/format";
 import type {
   ChatMatch,
   ChatMessage,
+  DoodleLiveEvent,
+  DoodleStroke,
+  DoodleStrokeInput,
+  DoodleWordEvent,
   GameNudge,
   GameResultPayload,
   GameType,
@@ -37,6 +42,7 @@ import type {
 import { useElapsedSeconds } from "../../hooks/useElapsedSeconds";
 import { Avatar } from "../Avatar";
 import { ConnectFourDialog } from "./ConnectFour";
+import { DoodleDialog } from "./Doodle";
 import { GameBar } from "./GameBar";
 import { IcebreakerDeck } from "./IcebreakerDeck";
 import {
@@ -76,11 +82,22 @@ export function ChatConversation({
   gameResult,
   gameError,
   gameNudge,
+  doodleChunks,
+  doodleStrokes,
+  doodleWord,
   onInviteGame,
   onAcceptGame,
   onDeclineGame,
   onMoveGame,
   onTicTacToeMove,
+  onDoodleLive,
+  onDoodleStroke,
+  onDoodleUndo,
+  onDoodleClear,
+  onDoodleGuess,
+  onDoodleSkip,
+  onDoodleNext,
+  onDoodlePeek,
   onVoteFormat,
   onResolveVote,
   onFlag,
@@ -116,11 +133,31 @@ export function ChatConversation({
   gameResult: GameResultPayload | null;
   gameError: string | null;
   gameNudge: GameNudge | null;
+  doodleChunks: DoodleLiveEvent[];
+  doodleStrokes: DoodleStroke[];
+  doodleWord: DoodleWordEvent | null;
   onInviteGame: (game: GameType, tone?: TodTone) => boolean;
   onAcceptGame: (gameId: string) => boolean;
   onDeclineGame: (gameId: string) => boolean;
   onMoveGame: (gameId: string, column: number) => boolean;
   onTicTacToeMove: (gameId: string, cell: number) => boolean;
+  onDoodleLive: (
+    gameId: string,
+    round: number,
+    stroke: DoodleStrokeInput,
+    seq: number,
+  ) => boolean;
+  onDoodleStroke: (
+    gameId: string,
+    round: number,
+    stroke: DoodleStrokeInput,
+  ) => boolean;
+  onDoodleUndo: (gameId: string, round: number) => boolean;
+  onDoodleClear: (gameId: string, round: number) => boolean;
+  onDoodleGuess: (gameId: string, round: number, text: string) => boolean;
+  onDoodleSkip: (gameId: string, round: number) => boolean;
+  onDoodleNext: (gameId: string, round: number) => boolean;
+  onDoodlePeek: (gameId: string, round: number) => boolean;
   onVoteFormat: (gameId: string, format: TodFormat) => boolean;
   onResolveVote: (gameId: string) => boolean;
   onFlag: (gameId: string, choice: RgfChoice) => boolean;
@@ -160,6 +197,10 @@ export function ChatConversation({
     liveGame?.game === "never_have_i_ever"
       ? liveGame.never_have_i_ever ?? null
       : null;
+  const liveDoodle =
+    liveGame?.game === "guess_the_drawing"
+      ? liveGame.guess_the_drawing ?? null
+      : null;
   const openBoard = Boolean(liveGame && liveGame.status === "active");
   const gameOpenable = Boolean(
     liveGame && (liveGame.status === "invited" || liveGame.status === "active"),
@@ -181,13 +222,17 @@ export function ChatConversation({
             ? liveGame.status === "invited"
               ? "Never Have I Ever invite"
               : "Open Never Have I Ever"
-            : liveGame?.game === "tic_tac_toe"
+            : liveGame?.game === "guess_the_drawing"
               ? liveGame.status === "invited"
-                ? "Tic Tac Toe invite"
-                : "Open Tic Tac Toe"
-              : liveGame?.status === "invited"
-                ? "Connect 4 invite"
-                : "Open Connect 4";
+                ? "Guess the Drawing invite"
+                : "Open Guess the Drawing"
+              : liveGame?.game === "tic_tac_toe"
+                ? liveGame.status === "invited"
+                  ? "Tic Tac Toe invite"
+                  : "Open Tic Tac Toe"
+                : liveGame?.status === "invited"
+                  ? "Connect 4 invite"
+                  : "Open Connect 4";
 
   useEffect(() => {
     // Accepting the invite publishes game.started for both people; opening the
@@ -216,6 +261,18 @@ export function ChatConversation({
     liveTwoLies?.phase,
     liveNhie?.phase,
   ]);
+
+  useEffect(() => {
+    // Guess the Drawing closes as won/draw rather than completed, so it opens
+    // its own final-score recap when the server publishes the closing round.
+    if (
+      liveGame?.game === "guess_the_drawing" &&
+      (liveGame.status === "won" || liveGame.status === "draw") &&
+      liveDoodle?.phase === "complete"
+    ) {
+      setGameOpen(true);
+    }
+  }, [liveGame?.game, liveGame?.status, liveDoodle?.phase]);
 
   const openCurrentGame = () => {
     setMenuOpen(false);
@@ -263,6 +320,13 @@ export function ChatConversation({
     onClearGameError();
     setGameOpen(false);
     setNhiePickerOpen(true);
+  };
+
+  const startGuessTheDrawing = () => {
+    setMenuOpen(false);
+    onClearGameError();
+    setGameOpen(false);
+    onInviteGame("guess_the_drawing");
   };
 
   useEffect(() => {
@@ -436,6 +500,8 @@ export function ChatConversation({
                         <ListChecks size={15} aria-hidden />
                       ) : liveGame?.game === "never_have_i_ever" ? (
                         <Heart size={15} aria-hidden />
+                      ) : liveGame?.game === "guess_the_drawing" ? (
+                        <Paintbrush size={15} aria-hidden />
                       ) : liveGame?.game === "tic_tac_toe" ? (
                         <Pencil size={15} aria-hidden />
                       ) : (
@@ -460,6 +526,14 @@ export function ChatConversation({
                       >
                         <Pencil size={15} aria-hidden />
                         Play Tic Tac Toe
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={startGuessTheDrawing}
+                      >
+                        <Paintbrush size={15} aria-hidden />
+                        Play Guess the Drawing
                       </button>
                       <button
                         type="button"
@@ -829,6 +903,51 @@ export function ChatConversation({
             }}
           />
 
+          <DoodleDialog
+            open={gameOpen && liveGame?.game === "guess_the_drawing"}
+            game={liveGame?.game === "guess_the_drawing" ? liveGame : null}
+            result={gameResult}
+            selfId={selfId}
+            partnerName={match.partner.display_name}
+            error={gameError}
+            chunks={doodleChunks}
+            strokes={doodleStrokes}
+            wordEvent={doodleWord}
+            onLive={onDoodleLive}
+            onStroke={onDoodleStroke}
+            onUndo={onDoodleUndo}
+            onClear={onDoodleClear}
+            onGuess={onDoodleGuess}
+            onSkip={onDoodleSkip}
+            onNext={onDoodleNext}
+            onPeek={onDoodlePeek}
+            onAccept={(gameId) => {
+              const sent = onAcceptGame(gameId);
+              if (sent) setGameOpen(true);
+              return sent;
+            }}
+            onDecline={(gameId) => {
+              const sent = onDeclineGame(gameId);
+              setGameOpen(false);
+              return sent;
+            }}
+            onLeave={(gameId) => {
+              if (onLeaveGame(gameId)) {
+                setGameOpen(false);
+                return true;
+              }
+              return false;
+            }}
+            onInvite={() => {
+              onClearGameError();
+              return onInviteGame("guess_the_drawing");
+            }}
+            onClose={() => {
+              setGameOpen(false);
+              onClearGameError();
+            }}
+          />
+
           <TicTacToeDialog
             open={gameOpen && liveGame?.game === "tic_tac_toe"}
             game={liveGame?.game === "tic_tac_toe" ? liveGame : null}
@@ -861,6 +980,7 @@ export function ChatConversation({
           liveGame?.game !== "red_green_flag" &&
           liveGame?.game !== "two_lies" &&
           liveGame?.game !== "never_have_i_ever" &&
+          liveGame?.game !== "guess_the_drawing" &&
           liveGame?.game !== "tic_tac_toe" ? (
             <ConnectFourDialog
               open={gameOpen}

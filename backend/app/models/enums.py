@@ -36,6 +36,7 @@ class GameType(StrEnum):
     RED_GREEN_FLAG = "red_green_flag"
     TWO_LIES = "two_lies"
     NEVER_HAVE_I_EVER = "never_have_i_ever"
+    GUESS_THE_DRAWING = "guess_the_drawing"
 
 
 class GameStatus(StrEnum):
@@ -43,9 +44,9 @@ class GameStatus(StrEnum):
 
     `invited` is one-sided until the partner accepts. `declined` and `abandoned`
     end a game without touching the conversation or the rating. `won` and `draw`
-    close a board game (Connect 4 or Tic Tac Toe). `completed` closes a
-    cooperative game (Truth or Dare, Red Flag / Green Flag, One Truth, Two Lies
-    and Never Have I Ever) that reached its last round.
+    close a scored game (Connect 4, Tic Tac Toe or Guess the Drawing).
+    `completed` closes a cooperative game (Truth or Dare, Red Flag / Green Flag,
+    One Truth, Two Lies and Never Have I Ever) that reached its last round.
     """
 
     INVITED = "invited"

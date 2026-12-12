@@ -1,5 +1,5 @@
 """In-chat games: Connect 4, Tic Tac Toe, Truth or Dare, Red Flag / Green Flag,
-Two Lies and Never Have I Ever.
+Two Lies, Never Have I Ever and Guess the Drawing.
 
 The chat never yields control: an invite is a normal event, a decline leaves the
 conversation untouched, and a game is a panel the pair can close. Every action
@@ -53,9 +53,20 @@ answer leaves the server until both are locked in, then both reveal together.
 An unanswered round is missed and never exposes the lone answer. Completion
 scrubs the prompts and answers while keeping neutral per-round result kinds.
 
+Guess the Drawing is an alternating draw-and-guess game:
+
+    drawing -> reveal -> next round | complete
+
+The artist owns a stroke canvas and sees the secret word; the guesser types
+answers. The secret word is never in a room event during drawing. It is sent to
+the artist's own connection (or that socket's reconnect snapshot) and becomes
+shared only in the reveal. Live pointer chunks are relayed without a database
+write; only completed strokes are stored. Completion erases the drawing, the
+guesses and the words while keeping neutral per-round results and the scoreline.
+
 The maintenance sweep auto-advances an expired turn so a game cannot freeze the
-chat. A closed game is scrubbed of prompt/answer text, statement text and
-private choices before it is stored or published.
+chat. A closed game is scrubbed of prompt/answer text, statement text, drawings,
+guesses and private choices before it is stored or published.
 """
 
 from __future__ import annotations
@@ -72,6 +83,7 @@ from app.core.errors import AppError, rate_limited
 from app.core.security import now_utc
 from app.db.redis import get_redis
 from app.games import connect4
+from app.games import doodle
 from app.games import never_have_i_ever as nhie
 from app.games import red_green_flag as rgf
 from app.games import tic_tac_toe as ttt
@@ -80,12 +92,16 @@ from app.games import two_lies as tl
 from app.models.enums import GameStatus, GameType, MatchStatus
 from app.models.games import Game
 from app.models.sessions import AnonymousSession
-from app.realtime.channels import publish, room_channel
+from app.realtime.channels import publish, room_channel, user_channel
 from app.repositories.games import GameRepository
 from app.repositories.matches import MatchRepository
 from app.repositories.sessions import SessionRepository
 from app.schemas import (
+    DoodleGuessView,
+    DoodleRoundView,
+    DoodleStrokeView,
     GameView,
+    GuessTheDrawingView,
     NeverHaveIEverAnswer,
     NeverHaveIEverPrompt,
     NeverHaveIEverRound,
@@ -204,6 +220,20 @@ class GameService:
                 partner.id,
                 normalized,
                 max_rounds=self._settings.never_have_i_ever_rounds,
+            )
+        elif game_type == GameType.GUESS_THE_DRAWING:
+            if tone is not None:
+                raise AppError(
+                    "GAME_OPTION_INVALID",
+                    "Guess the Drawing does not use a tone.",
+                    status_code=422,
+                )
+            # The word is not dealt until the guest accepts, so the invite can
+            # never leak the opening word to someone who has not agreed to play.
+            initial_state = doodle.new_state(
+                session.id,
+                partner.id,
+                max_rounds=self._settings.doodle_rounds,
             )
         elif tone is not None:
             raise AppError(
@@ -349,12 +379,24 @@ class GameService:
                 game.board = []
                 game.moves = 0
                 self._set_nhie_turn(game, state, now)
+            elif game.game_type == GameType.GUESS_THE_DRAWING:
+                try:
+                    state = doodle.begin(state, now_epoch=now.timestamp())
+                except ValueError:
+                    await self._abandon(game, db, reason="error", now=now)
+                    raise self._unavailable() from None
+                game.state = state
+                game.board = []
+                game.moves = 0
+                self._set_doodle_turn(game, state, now)
             else:
                 await self._abandon(game, db, reason="error", now=now)
                 raise self._unavailable()
 
         await db.commit()
         await self._publish(game.match_id, "game.started", self._view(game))
+        if game.game_type == GameType.GUESS_THE_DRAWING:
+            await self._publish_doodle_word(game)
         return game
 
     async def decline(
@@ -606,10 +648,329 @@ class GameService:
         await self._publish(game.match_id, "game.state", self._view(game))
         return game
 
+    async def doodle_live(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        *,
+        round_number: int,
+        stroke_id: int,
+        seq: int,
+        color: str,
+        width: int,
+        tool: str,
+        points: list[tuple[int, int]],
+    ) -> Game:
+        """Relay one in-progress stroke chunk without touching the database.
+
+        This is the only high-frequency game event. It is deliberately
+        transient: the completed stroke is committed separately, so a busy
+        pointer never turns into a write per frame. The sender and the partner
+        still get the chunk immediately, which is what makes the canvas feel
+        live. The secret word is not part of this event.
+        """
+        self._assert_enabled()
+        await self._doodle_stroke_limit(session)
+        game = await self._participant_game(db, session, game_id, lock=False)
+        if (
+            game.game_type != GameType.GUESS_THE_DRAWING
+            or game.status != GameStatus.ACTIVE
+        ):
+            raise self._unavailable()
+        state = self._state_or_none(game)
+        if state is None:
+            raise self._unavailable()
+        now = now_utc()
+        if game.turn_deadline_at is not None and game.turn_deadline_at <= now:
+            raise AppError(
+                "GAME_TURN_ENDED",
+                "That drawing round has ended.",
+                status_code=409,
+            )
+        self._assert_doodle_artist(state, session)
+        self._assert_doodle_round(state, round_number)
+        if state["phase"] != "drawing":
+            raise self._phase_error("That drawing is already closed.")
+        await self._publish(
+            game.match_id,
+            "game.doodle.live",
+            {
+                "game_id": str(game.id),
+                "round": round_number,
+                "stroke_id": stroke_id,
+                "seq": seq,
+                "color": color,
+                "width": width,
+                "tool": tool,
+                "points": [list(point) for point in points],
+                "author_session_id": str(session.id),
+            },
+        )
+        return game
+
+    async def doodle_stroke(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        *,
+        round_number: int,
+        stroke_id: int,
+        color: str,
+        width: int,
+        tool: str,
+        points: list[tuple[int, int]],
+    ) -> Game:
+        """Commit one finished stroke so the drawing survives reconnect."""
+        self._assert_enabled()
+        await self._doodle_stroke_limit(session)
+        game, state, now = await self._doodle_action_game(db, session, game_id)
+        self._assert_doodle_artist(state, session)
+        self._assert_doodle_round(state, round_number)
+        try:
+            next_state, created = doodle.add_stroke(
+                state,
+                session.id,
+                stroke_id=stroke_id,
+                color=color,
+                width=width,
+                tool=tool,
+                points=points,
+            )
+        except ValueError as exc:
+            raise AppError(
+                "GAME_DOODLE_INVALID", str(exc), status_code=409
+            ) from exc
+        game.state = next_state
+        if not created:
+            await db.commit()
+            return game
+        await db.commit()
+        await self._publish(
+            game.match_id,
+            "game.doodle.stroke",
+            {
+                "game_id": str(game.id),
+                "round": round_number,
+                "stroke_id": stroke_id,
+                "color": color,
+                "width": width,
+                "tool": tool,
+                "points": [list(point) for point in points],
+                "author_session_id": str(session.id),
+            },
+        )
+        return game
+
+    async def doodle_undo(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        *,
+        round_number: int,
+    ) -> Game:
+        """Remove the artist's last committed stroke for everyone."""
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, _now = await self._doodle_action_game(db, session, game_id)
+        self._assert_doodle_artist(state, session)
+        self._assert_doodle_round(state, round_number)
+        try:
+            removed_id = doodle.undo_stroke(state, session.id)
+        except ValueError as exc:
+            raise AppError("GAME_DOODLE_INVALID", str(exc), status_code=409) from exc
+        game.state = state
+        await db.commit()
+        await self._publish(
+            game.match_id,
+            "game.doodle.undo",
+            {
+                "game_id": str(game.id),
+                "round": round_number,
+                "stroke_id": removed_id,
+                "author_session_id": str(session.id),
+            },
+        )
+        return game
+
+    async def doodle_clear(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        *,
+        round_number: int,
+    ) -> Game:
+        """Clear the whole canvas for both people."""
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, _now = await self._doodle_action_game(db, session, game_id)
+        self._assert_doodle_artist(state, session)
+        self._assert_doodle_round(state, round_number)
+        try:
+            changed = doodle.clear_strokes(state, session.id)
+        except ValueError as exc:
+            raise AppError("GAME_DOODLE_INVALID", str(exc), status_code=409) from exc
+        game.state = state
+        await db.commit()
+        if changed:
+            await self._publish(
+                game.match_id,
+                "game.doodle.clear",
+                {
+                    "game_id": str(game.id),
+                    "round": round_number,
+                    "author_session_id": str(session.id),
+                },
+            )
+        return game
+
+    async def doodle_guess(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        *,
+        round_number: int,
+        text: str,
+    ) -> Game:
+        """Check one guess against the secret word and close the round on a hit."""
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._doodle_action_game(db, session, game_id)
+        self._assert_doodle_round(state, round_number)
+        if str(session.id) != state.get("guesser_session_id"):
+            raise AppError(
+                "GAME_NOT_YOUR_TURN",
+                "Only the guesser can guess.",
+                status_code=409,
+            )
+        try:
+            next_state, correct = doodle.guess(
+                state,
+                session.id,
+                text,
+                now_epoch=now.timestamp(),
+                drawing_seconds=self._settings.doodle_drawing_seconds,
+            )
+        except ValueError as exc:
+            raise AppError(
+                "GAME_GUESS_INVALID", str(exc), status_code=422
+            ) from exc
+        game.state = next_state
+        game.moves = doodle.closed_rounds(next_state)
+        if correct:
+            self._set_doodle_turn(game, next_state, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        return game
+
+    async def doodle_skip(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        *,
+        round_number: int,
+    ) -> Game:
+        """The artist gives up on the word; the round reveals as missed."""
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._doodle_action_game(db, session, game_id)
+        self._assert_doodle_artist(state, session)
+        self._assert_doodle_round(state, round_number)
+        try:
+            next_state = doodle.skip_round(
+                state,
+                session.id,
+                now_epoch=now.timestamp(),
+                drawing_seconds=self._settings.doodle_drawing_seconds,
+            )
+        except ValueError as exc:
+            raise AppError("GAME_DOODLE_INVALID", str(exc), status_code=409) from exc
+        game.state = next_state
+        game.moves = doodle.closed_rounds(next_state)
+        self._set_doodle_turn(game, next_state, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        return game
+
+    async def doodle_next(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        *,
+        round_number: int,
+    ) -> Game:
+        """Advance a reveal early. Either participant may tap."""
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._doodle_action_game(db, session, game_id)
+        self._assert_doodle_round(state, round_number)
+        if state["phase"] != "reveal":
+            raise self._phase_error("That reveal is already over.")
+        try:
+            next_state = doodle.next_round(
+                state, now_epoch=now.timestamp()
+            )
+        except ValueError as exc:
+            raise AppError("GAME_DOODLE_INVALID", str(exc), status_code=409) from exc
+        game.moves = doodle.closed_rounds(next_state)
+        if doodle.is_complete(next_state):
+            self._mark_doodle_complete(game, next_state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result",
+                {**self._view(game), "reason": "finished"},
+            )
+            return game
+        game.state = next_state
+        self._set_doodle_turn(game, next_state, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        await self._publish_doodle_word(game, next_state)
+        return game
+
+    async def doodle_peek(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        *,
+        round_number: int,
+    ) -> Game:
+        """Send the artist their own secret word on their own channel.
+
+        This is the reconnect backstop for the targeted word event. It never
+        publishes to the room, so the guesser cannot learn the word by watching
+        the wire.
+        """
+        self._assert_enabled()
+        await self._action_limit(session)
+        game = await self._participant_game(db, session, game_id, lock=False)
+        if (
+            game.game_type != GameType.GUESS_THE_DRAWING
+            or game.status != GameStatus.ACTIVE
+        ):
+            raise self._unavailable()
+        state = self._state_or_none(game)
+        if state is None:
+            raise self._unavailable()
+        self._assert_doodle_artist(state, session)
+        self._assert_doodle_round(state, round_number)
+        if state["phase"] != "drawing":
+            return game
+        await self._publish_doodle_word(game, state)
+        return game
+
     async def resolve_vote(
         self, db: AsyncSession, session: AnonymousSession, game_id: uuid.UUID
     ) -> Game:
-        """Resolve an expired vote or flag statement on a client's safe nudge.
+        """Resolve an expired vote, statement, prompt or doodle phase on a safe nudge.
 
         The maintenance sweep is the fallback, but the visible deadlines are
         short. The client calls this at the deadline; the server checks the
@@ -684,6 +1045,29 @@ class GameService:
                     **({"reason": "finished"} if completed else {}),
                 },
             )
+            return game
+
+        if game.game_type == GameType.GUESS_THE_DRAWING:
+            if game.status != GameStatus.ACTIVE:
+                raise self._unavailable()
+            state = self._state_or_none(game)
+            if state is None:
+                await self._abandon(game, db, reason="error", now=now)
+                raise self._unavailable()
+            if game.turn_deadline_at is None or game.turn_deadline_at > now:
+                return game
+            completed = self._apply_doodle_timeout(game, state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result" if completed else "game.state",
+                {
+                    **self._view(game),
+                    **({"reason": "finished"} if completed else {}),
+                },
+            )
+            if not completed:
+                await self._publish_doodle_word(game)
             return game
 
         if game.game_type != GameType.TRUTH_OR_DARE or game.status != GameStatus.ACTIVE:
@@ -964,14 +1348,25 @@ class GameService:
         await self._abandon(game, db, reason="left", now=now_utc())
         return game
 
-    async def open_for_match(self, db: AsyncSession, match_id: uuid.UUID) -> dict | None:
-        """The reconnect payload. Expired states are advanced, not restored stale."""
+    async def open_for_match(
+        self,
+        db: AsyncSession,
+        match_id: uuid.UUID,
+        *,
+        viewer_session_id: uuid.UUID | str | None = None,
+    ) -> dict | None:
+        """The reconnect payload. Expired states are advanced, not restored stale.
+
+        `viewer_session_id` lets Guess the Drawing include the artist's own
+        secret word in that socket's snapshot. The room broadcast never passes
+        a viewer, so the guesser can never receive it early.
+        """
         game = await GameRepository(db).open_for_match(match_id)
         if game is None:
             return None
         now = now_utc()
         if not self._is_expired(game, now):
-            return self._view(game)
+            return self._view(game, viewer_session_id=viewer_session_id)
         if game.status == GameStatus.INVITED:
             await self._abandon(game, db, reason="expired", now=now)
             return None
@@ -995,11 +1390,15 @@ class GameService:
         elif game.game_type == GameType.NEVER_HAVE_I_EVER:
             # A timed-out prompt is missed, never a frozen game.
             self._apply_nhie_timeout(game, state, now)
+        elif game.game_type == GameType.GUESS_THE_DRAWING:
+            # A timed-out drawing opens its reveal; a timed-out reveal deals
+            # the next round. Neither freezes the game.
+            self._apply_doodle_timeout(game, state, now)
         else:
             # A Truth or Dare timeout is a passed round, not a dead game.
             self._apply_tod_timeout(game, state, now)
         await db.commit()
-        return self._view(game)
+        return self._view(game, viewer_session_id=viewer_session_id)
 
     async def sweep(self, db: AsyncSession) -> int:
         """Close expired invites and advance/pass expired turns. Safe per worker."""
@@ -1008,6 +1407,7 @@ class GameService:
             return 0
         now = now_utc()
         payloads: list[tuple[uuid.UUID, str, dict]] = []
+        doodle_words: list[tuple[Game, dict]] = []
         for game in games:
             if game.status == GameStatus.INVITED:
                 game.status = GameStatus.ABANDONED
@@ -1065,6 +1465,10 @@ class GameService:
                 completed = self._apply_two_lies_timeout(game, state, now)
             elif game.game_type == GameType.NEVER_HAVE_I_EVER:
                 completed = self._apply_nhie_timeout(game, state, now)
+            elif game.game_type == GameType.GUESS_THE_DRAWING:
+                completed = self._apply_doodle_timeout(game, state, now)
+                if not completed and game.state.get("phase") == "drawing":
+                    doodle_words.append((game, game.state))
             else:
                 completed = self._apply_tod_timeout(game, state, now)
             payloads.append(
@@ -1081,6 +1485,8 @@ class GameService:
         await db.commit()
         for match_id, event, payload in payloads:
             await self._publish(match_id, event, payload)
+        for game, state in doodle_words:
+            await self._publish_doodle_word(game, state)
         return len(games)
 
     def _apply_tod_timeout(
@@ -1157,6 +1563,9 @@ class GameService:
             state = self._state_or_none(game)
             if state is not None:
                 game.state = nhie.scrub_state(state)
+        elif game.game_type == GameType.GUESS_THE_DRAWING:
+            state = self._state_or_none(game)
+            game.state = doodle.scrub_state(state) if state is not None else None
 
     async def _rgf_action_game(
         self,
@@ -1376,6 +1785,162 @@ class GameService:
             game.turn_deadline_at = None
             return
         game.turn_deadline_at = now + timedelta(seconds=seconds)
+
+    async def _doodle_action_game(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+    ) -> tuple[Game, dict, datetime]:
+        """Load an active drawing round and close an expired phase first.
+
+        A late stroke or guess must not land on a round the clock already
+        closed. Applying the timeout here keeps both canvases on the new phase
+        and turns the stale action into a retryable conflict.
+        """
+        game = await self._participant_game(db, session, game_id, lock=True)
+        if (
+            game.game_type != GameType.GUESS_THE_DRAWING
+            or game.status != GameStatus.ACTIVE
+        ):
+            raise self._unavailable()
+        state = self._state_or_none(game)
+        if state is None:
+            now = now_utc()
+            await self._abandon(game, db, reason="error", now=now)
+            raise self._unavailable()
+        now = now_utc()
+        if game.turn_deadline_at is not None and game.turn_deadline_at <= now:
+            completed = self._apply_doodle_timeout(game, state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result" if completed else "game.state",
+                {
+                    **self._view(game),
+                    **({"reason": "finished"} if completed else {}),
+                },
+            )
+            if not completed:
+                await self._publish_doodle_word(game)
+            raise AppError(
+                "GAME_TURN_ENDED",
+                "That round has ended. The game has moved on.",
+                status_code=409,
+            )
+        return game, state, now
+
+    def _apply_doodle_timeout(
+        self, game: Game, state: dict, now: datetime
+    ) -> bool:
+        """Close an expired drawing or reveal. Returns whether it completed."""
+        next_state = doodle.timeout_round(
+            state,
+            now_epoch=now.timestamp(),
+            drawing_seconds=self._settings.doodle_drawing_seconds,
+        )
+        game.moves = doodle.closed_rounds(next_state)
+        if doodle.is_complete(next_state):
+            self._mark_doodle_complete(game, next_state, now)
+            return True
+        game.state = next_state
+        self._set_doodle_turn(game, next_state, now)
+        return False
+
+    def _mark_doodle_complete(self, game: Game, state: dict, now: datetime) -> None:
+        """Erase the drawing, guesses and words, then close on the scoreline."""
+        host_score = int(state.get("host_score") or 0)
+        guest_score = int(state.get("guest_score") or 0)
+        game.state = doodle.scrub_state(state)
+        game.status = (
+            GameStatus.DRAW if host_score == guest_score else GameStatus.WON
+        )
+        if host_score > guest_score:
+            game.winner_session_id = game.host_session_id
+        elif guest_score > host_score:
+            game.winner_session_id = game.guest_session_id
+        else:
+            game.winner_session_id = None
+        game.ended_at = now
+        game.turn_session_id = None
+        game.turn_deadline_at = None
+
+    def _set_doodle_turn(self, game: Game, state: dict, now: datetime) -> None:
+        """The artist owns the drawing clock; a reveal is open to both."""
+        phase = state.get("phase")
+        if phase == "drawing":
+            game.turn_session_id = uuid.UUID(str(state["artist_session_id"]))
+            game.turn_deadline_at = now + timedelta(
+                seconds=self._settings.doodle_drawing_seconds
+            )
+        elif phase == "reveal":
+            game.turn_session_id = None
+            game.turn_deadline_at = now + timedelta(
+                seconds=self._settings.doodle_reveal_seconds
+            )
+        else:
+            game.turn_session_id = None
+            game.turn_deadline_at = None
+
+    @staticmethod
+    def _assert_doodle_artist(state: dict, session: AnonymousSession) -> None:
+        if str(session.id) != state.get("artist_session_id"):
+            raise AppError(
+                "GAME_NOT_YOUR_TURN",
+                "Only the artist can do that this round.",
+                status_code=409,
+            )
+
+    @staticmethod
+    def _assert_doodle_round(state: dict, round_number: int) -> None:
+        if int(state.get("round") or 0) != int(round_number):
+            raise AppError(
+                "GAME_ROUND_STALE",
+                "That round is already over.",
+                status_code=409,
+            )
+
+    async def _doodle_stroke_limit(self, session: AnonymousSession) -> None:
+        """A high ceiling for pointer chunks, separate from round actions."""
+        limit = await RateLimiter(self._redis).hit(
+            bucket="game-doodle-stroke",
+            identity=str(session.id),
+            limit=self._settings.doodle_stroke_rate_limit,
+            window_seconds=self._settings.doodle_stroke_rate_window_seconds,
+        )
+        if not limit.allowed:
+            raise rate_limited(limit.retry_after_ms)
+
+    async def _publish_doodle_word(
+        self, game: Game, state: dict | None = None
+    ) -> None:
+        """Send the secret word to the artist's own connection, never the room."""
+        if game.game_type != GameType.GUESS_THE_DRAWING:
+            return
+        current = state or self._state_or_none(game)
+        if current is None or current.get("phase") != "drawing":
+            return
+        word = doodle.current_word(current)
+        if word is None:
+            return
+        try:
+            await publish(
+                self._redis,
+                user_channel(str(current["artist_session_id"])),
+                "game.doodle.word",
+                {
+                    "game_id": str(game.id),
+                    "round": int(current.get("round") or 1),
+                    "word": word.text,
+                    "category": word.category,
+                },
+            )
+        except RedisError:
+            logger.warning(
+                "doodle word fan-out failed",
+                exc_info=True,
+                extra={"match_id": str(game.match_id), "game_id": str(game.id)},
+            )
 
     async def _tod_action_game(
         self,
@@ -1599,6 +2164,10 @@ class GameService:
             state = nhie.state_from_payload(
                 game.state, max_rounds=self._settings.never_have_i_ever_rounds
             )
+        elif game.game_type == GameType.GUESS_THE_DRAWING:
+            state = doodle.state_from_payload(
+                game.state, max_rounds=self._settings.doodle_rounds
+            )
         elif game.game_type == GameType.TRUTH_OR_DARE:
             state = tod.state_from_payload(
                 game.state, max_rounds=self._settings.truth_or_dare_rounds
@@ -1620,12 +2189,18 @@ class GameService:
             return game.turn_deadline_at is not None and game.turn_deadline_at <= now
         return False
 
-    def _view(self, game: Game) -> dict:
+    def _view(
+        self,
+        game: Game,
+        *,
+        viewer_session_id: uuid.UUID | str | None = None,
+    ) -> dict:
         board: list[int] = []
         truth_or_dare: TruthOrDareView | None = None
         red_green_flag: RedGreenFlagView | None = None
         two_lies: TwoLiesView | None = None
         never_have_i_ever: NeverHaveIEverView | None = None
+        guess_the_drawing: GuessTheDrawingView | None = None
         if game.game_type == GameType.CONNECT4:
             board = connect4.board_from_payload(game.board) or connect4.empty_board()
         elif game.game_type == GameType.TIC_TAC_TOE:
@@ -1781,6 +2356,43 @@ class GameService:
                         NeverHaveIEverRound(**entry) for entry in state["history"]
                     ],
                 )
+            elif state is not None and game.game_type == GameType.GUESS_THE_DRAWING:
+                current = doodle.view_state(
+                    state,
+                    viewer_session_id=viewer_session_id,
+                    now_epoch=now_utc().timestamp(),
+                    drawing_seconds=self._settings.doodle_drawing_seconds,
+                )
+                guess_the_drawing = GuessTheDrawingView(
+                    round=current["round"],
+                    max_rounds=current["max_rounds"],
+                    phase=current["phase"],
+                    artist_session_id=current["artist_session_id"],
+                    guesser_session_id=current["guesser_session_id"],
+                    category=current["category"],
+                    # The room view has no viewer, so the secret word stays
+                    # hidden until the reveal. Only the artist's reconnect
+                    # snapshot passes their own session id.
+                    word=current["word"],
+                    word_length=current["word_length"],
+                    hint=current["hint"],
+                    strokes=[
+                        DoodleStrokeView(**stroke)
+                        for stroke in current["strokes"]
+                    ],
+                    guesses=[
+                        DoodleGuessView(**guess_item)
+                        for guess_item in current["guesses"]
+                    ],
+                    host_score=current["host_score"],
+                    guest_score=current["guest_score"],
+                    reveal_reason=current["reveal_reason"],
+                    guessed_by_session_id=current["guessed_by_session_id"],
+                    round_points=current["round_points"],
+                    history=[
+                        DoodleRoundView(**entry) for entry in current["history"]
+                    ],
+                )
         return GameView(
             game_id=game.id,
             game=game.game_type,
@@ -1798,6 +2410,7 @@ class GameService:
             red_green_flag=red_green_flag,
             two_lies=two_lies,
             never_have_i_ever=never_have_i_ever,
+            guess_the_drawing=guess_the_drawing,
         ).model_dump(mode="json")
 
     async def _publish(self, match_id: uuid.UUID, event: str, payload: dict) -> None:

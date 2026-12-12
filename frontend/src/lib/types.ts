@@ -167,7 +167,8 @@ export type GameType =
   | "truth_or_dare"
   | "red_green_flag"
   | "two_lies"
-  | "never_have_i_ever";
+  | "never_have_i_ever"
+  | "guess_the_drawing";
 
 export type GameStatus =
   | "invited"
@@ -340,6 +341,103 @@ export interface NeverHaveIEverView {
   history: NhieRound[];
 }
 
+export type DoodlePhase = "drawing" | "reveal" | "complete";
+export type DoodleTool = "pen" | "eraser";
+export type DoodleRevealReason = "guessed" | "missed" | "skipped";
+
+export interface DoodleStroke {
+  id: number;
+  color: string;
+  width: number;
+  tool: DoodleTool;
+  points: [number, number][];
+}
+
+export interface DoodleGuess {
+  session_id: string;
+  text: string;
+  correct: boolean;
+}
+
+export interface DoodleRound {
+  round: number;
+  result: "guessed" | "missed";
+  artist_session_id: string;
+  guessed_by_session_id: string | null;
+  points: number;
+  guesses: number;
+  seconds: number;
+}
+
+export interface GuessTheDrawingView {
+  round: number;
+  max_rounds: number;
+  phase: DoodlePhase;
+  artist_session_id: string;
+  guesser_session_id: string;
+  category: string | null;
+  word: string | null;
+  word_length: number;
+  hint: string;
+  strokes: DoodleStroke[];
+  guesses: DoodleGuess[];
+  host_score: number;
+  guest_score: number;
+  reveal_reason: DoodleRevealReason | null;
+  guessed_by_session_id: string | null;
+  round_points: number;
+  history: DoodleRound[];
+}
+
+export interface DoodleStrokeInput {
+  stroke_id: number;
+  color: string;
+  width: number;
+  tool: DoodleTool;
+  points: [number, number][];
+}
+
+export interface DoodleLiveEvent {
+  game_id: string;
+  round: number;
+  stroke_id: number;
+  seq: number;
+  color: string;
+  width: number;
+  tool: DoodleTool;
+  points: [number, number][];
+  author_session_id: string;
+}
+
+export interface DoodleStrokeEvent {
+  game_id: string;
+  round: number;
+  stroke_id: number;
+  color: string;
+  width: number;
+  tool: DoodleTool;
+  points: [number, number][];
+  author_session_id: string;
+}
+
+export interface DoodleUndoEvent {
+  game_id: string;
+  round: number;
+  stroke_id: number;
+}
+
+export interface DoodleClearEvent {
+  game_id: string;
+  round: number;
+}
+
+export interface DoodleWordEvent {
+  game_id: string;
+  round: number;
+  word: string;
+  category: string;
+}
+
 export interface GameView {
   game_id: string;
   game: GameType;
@@ -357,6 +455,7 @@ export interface GameView {
   red_green_flag?: RedGreenFlagView | null;
   two_lies?: TwoLiesView | null;
   never_have_i_ever?: NeverHaveIEverView | null;
+  guess_the_drawing?: GuessTheDrawingView | null;
 }
 
 export interface GameResultPayload extends GameView {

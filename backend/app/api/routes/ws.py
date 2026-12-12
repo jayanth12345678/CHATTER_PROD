@@ -30,6 +30,10 @@ from app.schemas import (
     GameCellPayload,
     GameChoosePayload,
     GameDrawPayload,
+    GameDoodleGuessPayload,
+    GameDoodleLivePayload,
+    GameDoodleRoundPayload,
+    GameDoodleStrokePayload,
     GameFlagPayload,
     GameGuessPayload,
     GameIdPayload,
@@ -125,7 +129,7 @@ async def _send_hello(connection: SessionConnection, session: AnonymousSession) 
             "context": snapshot.context_payload(),
         }
         game = await GameService(connection.redis).open_for_match(
-            db, snapshot.match.id
+            db, snapshot.match.id, viewer_session_id=session.id
         )
         if game is not None:
             active["game"] = game
@@ -494,6 +498,107 @@ async def _dispatch(
             assert isinstance(payload, GameIdPayload)
             async with get_session_factory()() as db:
                 await games.nudge(db, session, payload.game_id)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.doodle.live":
+            assert isinstance(payload, GameDoodleLivePayload)
+            async with get_session_factory()() as db:
+                await games.doodle_live(
+                    db,
+                    session,
+                    payload.game_id,
+                    round_number=payload.round,
+                    stroke_id=payload.stroke_id,
+                    seq=payload.seq,
+                    color=payload.color,
+                    width=payload.width,
+                    tool=payload.tool,
+                    points=payload.points,
+                )
+            # Live chunks are fire-and-forget; an ack per pointer frame would
+            # double the wire traffic for no benefit.
+            return True
+
+        if event_type == "game.doodle.stroke":
+            assert isinstance(payload, GameDoodleStrokePayload)
+            async with get_session_factory()() as db:
+                await games.doodle_stroke(
+                    db,
+                    session,
+                    payload.game_id,
+                    round_number=payload.round,
+                    stroke_id=payload.stroke_id,
+                    color=payload.color,
+                    width=payload.width,
+                    tool=payload.tool,
+                    points=payload.points,
+                )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type in {"game.doodle.undo", "game.doodle.clear"}:
+            assert isinstance(payload, GameDoodleRoundPayload)
+            async with get_session_factory()() as db:
+                if event_type == "game.doodle.undo":
+                    await games.doodle_undo(
+                        db,
+                        session,
+                        payload.game_id,
+                        round_number=payload.round,
+                    )
+                else:
+                    await games.doodle_clear(
+                        db,
+                        session,
+                        payload.game_id,
+                        round_number=payload.round,
+                    )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.doodle.guess":
+            assert isinstance(payload, GameDoodleGuessPayload)
+            async with get_session_factory()() as db:
+                await games.doodle_guess(
+                    db,
+                    session,
+                    payload.game_id,
+                    round_number=payload.round,
+                    text=payload.text,
+                )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type in {"game.doodle.skip", "game.doodle.next"}:
+            assert isinstance(payload, GameDoodleRoundPayload)
+            async with get_session_factory()() as db:
+                if event_type == "game.doodle.skip":
+                    await games.doodle_skip(
+                        db,
+                        session,
+                        payload.game_id,
+                        round_number=payload.round,
+                    )
+                else:
+                    await games.doodle_next(
+                        db,
+                        session,
+                        payload.game_id,
+                        round_number=payload.round,
+                    )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.doodle.peek":
+            assert isinstance(payload, GameDoodleRoundPayload)
+            async with get_session_factory()() as db:
+                await games.doodle_peek(
+                    db,
+                    session,
+                    payload.game_id,
+                    round_number=payload.round,
+                )
             await connection.send_ack(client_seq, event_type)
             return True
 

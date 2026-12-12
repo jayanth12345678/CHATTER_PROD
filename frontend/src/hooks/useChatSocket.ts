@@ -10,6 +10,12 @@ import type {
   EndedState,
   Envelope,
   ErrorPayload,
+  DoodleLiveEvent,
+  DoodleStroke,
+  DoodleStrokeEvent,
+  DoodleStrokeInput,
+  DoodleUndoEvent,
+  DoodleWordEvent,
   GameNudge,
   GameResultPayload,
   GameType,
@@ -117,6 +123,9 @@ export function useChatSocket({
   const [gameResult, setGameResult] = useState<GameResultPayload | null>(null);
   const [gameError, setGameError] = useState<string | null>(null);
   const [gameNudge, setGameNudge] = useState<GameNudge | null>(null);
+  const [doodleChunks, setDoodleChunks] = useState<DoodleLiveEvent[]>([]);
+  const [doodleStrokes, setDoodleStrokes] = useState<DoodleStroke[]>([]);
+  const [doodleWord, setDoodleWord] = useState<DoodleWordEvent | null>(null);
   const [presence, setPresence] = useState<PartnerPresence | null>(null);
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [error, setError] = useState<ChatError | null>(null);
@@ -137,6 +146,7 @@ export function useChatSocket({
   const sequence = useRef(0);
   const pendingJoin = useRef(false);
   const matchRef = useRef<ChatMatch | null>(null);
+  const doodleRoundRef = useRef<number | null>(null);
   const connectionRef = useRef<ConnectionState>("idle");
   const onSessionInvalidRef = useRef(onSessionInvalid);
   const onConsentRequiredRef = useRef(onConsentRequired);
@@ -205,6 +215,32 @@ export function useChatSocket({
     sendFrame("chat.typing", { is_typing: false });
   }, [clearTypingTimers, sendFrame]);
 
+  const applyDoodleView = useCallback((payload: GameView | null) => {
+    // The server view is the authority for committed strokes. Transient live
+    // chunks only bridge the gap between pointer moves; they never overwrite a
+    // stored stroke and are dropped when the round changes.
+    const view =
+      payload && payload.game === "guess_the_drawing"
+        ? payload.guess_the_drawing ?? null
+        : null;
+    if (!view) {
+      doodleRoundRef.current = null;
+      setDoodleStrokes([]);
+      setDoodleChunks([]);
+      setDoodleWord(null);
+      return;
+    }
+    // Only a genuine round change drops the targeted word. A word frame can
+    // race ahead of the shared start frame on a different Redis channel, and
+    // clearing on null -> 1 would make the artist's word vanish.
+    if (doodleRoundRef.current !== null && doodleRoundRef.current !== view.round) {
+      setDoodleChunks([]);
+      setDoodleWord(null);
+    }
+    doodleRoundRef.current = view.round;
+    setDoodleStrokes(view.strokes);
+  }, []);
+
   const applyMatch = useCallback((payload: MatchPayload) => {
     pendingJoin.current = false;
     const next = toMatch(payload);
@@ -218,6 +254,7 @@ export function useChatSocket({
     setKeepUi({ status: "idle" });
     setError(null);
     setGame(payload.game ?? null);
+    applyDoodleView(payload.game ?? null);
     setGameResult(null);
     setGameError(null);
     setGameNudge(null);
@@ -238,7 +275,7 @@ export function useChatSocket({
       );
       return [...history, ...pending];
     });
-  }, []);
+  }, [applyDoodleView]);
 
   const handleFrame = useCallback(
     (event: MessageEvent<string>) => {
@@ -268,6 +305,7 @@ export function useChatSocket({
           matchRef.current = next;
           setMatch(next);
           setGame(payload.active_match.game ?? null);
+          applyDoodleView(payload.active_match.game ?? null);
           setGameResult(null);
           setGameError(null);
           setGameNudge(null);
@@ -276,6 +314,7 @@ export function useChatSocket({
           setMatch(null);
           matchRef.current = null;
           setGame(null);
+          applyDoodleView(null);
           setGameResult(null);
           setGameError(null);
           setGameNudge(null);
@@ -388,6 +427,7 @@ export function useChatSocket({
         setPresence(null);
         setPartnerTyping(false);
         setGame(null);
+        applyDoodleView(null);
         setGameResult(null);
         setGameError(null);
         setGameNudge(null);
@@ -478,6 +518,7 @@ export function useChatSocket({
       ) {
         const payload = frame.payload as unknown as GameView;
         setGame(payload);
+        applyDoodleView(payload);
         setGameError(null);
         setGameNudge((current) =>
           current && current.gameId === payload.game_id ? current : null,
@@ -489,8 +530,62 @@ export function useChatSocket({
       if (frame.type === "game.result") {
         const payload = frame.payload as unknown as GameResultPayload;
         setGame(payload);
+        applyDoodleView(payload);
         setGameResult(payload);
         setGameError(null);
+        return;
+      }
+
+      if (frame.type === "game.doodle.live") {
+        const payload = frame.payload as unknown as DoodleLiveEvent;
+        setDoodleChunks((current) => {
+          const next = [...current, payload];
+          // A long stroke on a slow pointer must not grow without bound. The
+          // committed stroke is the durable copy; chunks are only a preview.
+          return next.length > 600 ? next.slice(-450) : next;
+        });
+        return;
+      }
+
+      if (frame.type === "game.doodle.stroke") {
+        const payload = frame.payload as unknown as DoodleStrokeEvent;
+        const stroke: DoodleStroke = {
+          id: payload.stroke_id,
+          color: payload.color,
+          width: payload.width,
+          tool: payload.tool,
+          points: payload.points,
+        };
+        setDoodleStrokes((current) =>
+          current.some((item) => item.id === stroke.id)
+            ? current
+            : [...current, stroke],
+        );
+        setDoodleChunks((current) =>
+          current.filter((item) => item.stroke_id !== stroke.id),
+        );
+        return;
+      }
+
+      if (frame.type === "game.doodle.undo") {
+        const payload = frame.payload as unknown as DoodleUndoEvent;
+        setDoodleStrokes((current) =>
+          current.filter((item) => item.id !== payload.stroke_id),
+        );
+        setDoodleChunks((current) =>
+          current.filter((item) => item.stroke_id !== payload.stroke_id),
+        );
+        return;
+      }
+
+      if (frame.type === "game.doodle.clear") {
+        setDoodleStrokes([]);
+        setDoodleChunks([]);
+        return;
+      }
+
+      if (frame.type === "game.doodle.word") {
+        setDoodleWord(frame.payload as unknown as DoodleWordEvent);
         return;
       }
 
@@ -560,7 +655,7 @@ export function useChatSocket({
         return;
       }
     },
-    [applyMatch, clearTypingTimers, sendFrame, updateConnection],
+    [applyDoodleView, applyMatch, clearTypingTimers, sendFrame, updateConnection],
   );
 
   const connect = useCallback(() => {
@@ -681,6 +776,7 @@ export function useChatSocket({
       setError(null);
       setSearchStartedAt(null);
       setGame(null);
+      applyDoodleView(null);
       setGameResult(null);
       setGameError(null);
       setGameNudge(null);
@@ -715,6 +811,7 @@ export function useChatSocket({
     clearTypingTimers,
     stopPing,
     updateConnection,
+    applyDoodleView,
   ]);
 
   useEffect(() => {
@@ -769,6 +866,7 @@ export function useChatSocket({
     setPresence(null);
     setPartnerTyping(false);
     setGame(null);
+    applyDoodleView(null);
     setGameResult(null);
     setGameError(null);
     setGameNudge(null);
@@ -778,7 +876,7 @@ export function useChatSocket({
     if (readyRef.current) {
       sendFrame("queue.join");
     }
-  }, [clearTypingTimers, sendFrame]);
+  }, [applyDoodleView, clearTypingTimers, sendFrame]);
 
   const leaveQueue = useCallback(() => {
     pendingJoin.current = false;
@@ -903,6 +1001,86 @@ export function useChatSocket({
     (gameId: string, cell: number) => {
       setGameError(null);
       return sendFrame("game.cell", { game_id: gameId, cell });
+    },
+    [sendFrame],
+  );
+
+  const sendDoodleLive = useCallback(
+    (
+      gameId: string,
+      round: number,
+      stroke: DoodleStrokeInput,
+      seq: number,
+    ) => {
+      // High-frequency and transient: no error clearing or state churn here.
+      return sendFrame("game.doodle.live", {
+        game_id: gameId,
+        round,
+        ...stroke,
+        seq,
+      });
+    },
+    [sendFrame],
+  );
+
+  const sendDoodleStroke = useCallback(
+    (gameId: string, round: number, stroke: DoodleStrokeInput) => {
+      return sendFrame("game.doodle.stroke", {
+        game_id: gameId,
+        round,
+        ...stroke,
+      });
+    },
+    [sendFrame],
+  );
+
+  const doodleUndo = useCallback(
+    (gameId: string, round: number) => {
+      setGameError(null);
+      return sendFrame("game.doodle.undo", { game_id: gameId, round });
+    },
+    [sendFrame],
+  );
+
+  const doodleClear = useCallback(
+    (gameId: string, round: number) => {
+      setGameError(null);
+      return sendFrame("game.doodle.clear", { game_id: gameId, round });
+    },
+    [sendFrame],
+  );
+
+  const doodleGuess = useCallback(
+    (gameId: string, round: number, text: string) => {
+      setGameError(null);
+      return sendFrame("game.doodle.guess", {
+        game_id: gameId,
+        round,
+        text,
+      });
+    },
+    [sendFrame],
+  );
+
+  const doodleSkip = useCallback(
+    (gameId: string, round: number) => {
+      setGameError(null);
+      return sendFrame("game.doodle.skip", { game_id: gameId, round });
+    },
+    [sendFrame],
+  );
+
+  const doodleNext = useCallback(
+    (gameId: string, round: number) => {
+      setGameError(null);
+      return sendFrame("game.doodle.next", { game_id: gameId, round });
+    },
+    [sendFrame],
+  );
+
+  const doodlePeek = useCallback(
+    (gameId: string, round: number) => {
+      return sendFrame("game.doodle.peek", { game_id: gameId, round });
     },
     [sendFrame],
   );
@@ -1126,6 +1304,9 @@ export function useChatSocket({
     gameResult,
     gameError,
     gameNudge,
+    doodleChunks,
+    doodleStrokes,
+    doodleWord,
     presence,
     partnerTyping,
     error,
@@ -1143,6 +1324,14 @@ export function useChatSocket({
     declineGame,
     moveGame,
     moveTicTacToe,
+    sendDoodleLive,
+    sendDoodleStroke,
+    doodleUndo,
+    doodleClear,
+    doodleGuess,
+    doodleSkip,
+    doodleNext,
+    doodlePeek,
     drawCard,
     voteFormat,
     resolveVote,

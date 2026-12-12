@@ -226,6 +226,11 @@ class SessionConnection:
             "game.state",
             "game.result",
             "game.nudged",
+            "game.doodle.live",
+            "game.doodle.stroke",
+            "game.doodle.undo",
+            "game.doodle.clear",
+            "game.doodle.word",
         }:
             # The state is server-authoritative and shared; the client only adds
             # its own seat by comparing host/guest ids from hello.ack. A nudge is
@@ -271,7 +276,7 @@ class SessionConnection:
         try:
             async with get_session_factory()() as db:
                 game = await GameService(self.redis).open_for_match(
-                    db, snapshot.match.id
+                    db, snapshot.match.id, viewer_session_id=self.session_id
                 )
         except Exception:
             logger.warning("could not load open game for resume", exc_info=True)

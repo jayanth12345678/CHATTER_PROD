@@ -97,11 +97,12 @@ class GameRepository:
 
         Truth or Dare stores prompt/answer text in its state JSON, Red Flag
         / Green Flag stores statement text and private choices, One Truth,
-        Two Lies stores topics, written statements and guesses, and Never Have
-        I Ever stores prompts and answers. When the room closes there is no
-        game left to reconnect to, so those states are dropped rather than
-        kept. Connect 4 and Tic Tac Toe keep their boards for the audit trail
-        because they contain no free text.
+        Two Lies stores topics, written statements and guesses, Never Have I
+        Ever stores prompts and answers, and Guess the Drawing stores strokes,
+        guesses and the secret word. When the room closes there is no game left
+        to reconnect to, so those states are dropped rather than kept. Connect 4
+        and Tic Tac Toe keep their boards for the audit trail because they
+        contain no free text.
         """
         await self._db.execute(
             update(Game)
@@ -122,6 +123,7 @@ class GameRepository:
                                 GameType.RED_GREEN_FLAG,
                                 GameType.TWO_LIES,
                                 GameType.NEVER_HAVE_I_EVER,
+                                GameType.GUESS_THE_DRAWING,
                             ]
                         ),
                         None,

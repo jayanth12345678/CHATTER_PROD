@@ -27,6 +27,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Saved connections + streaks | ✅ v1 | private mutual keep, 3-link cap, online ring, UTC shared streak, report freeze/block sever |
 | Connect 4 | ✅ v1 | server-authoritative board, invite/accept/decline/move/leave, reconnect, turn timer, match-bound |
 | Tic Tac Toe | ✅ v1 | server-authoritative 9-cell board, host X / guest O, `game.cell`, turn timer, reconnect, match-bound |
+| Guess the Drawing | ✅ v1 | server-owned word deck, alternating artist/guesser, streamed vector strokes, live relay, speed scoring, 4-round recap, auto-erase |
 | Truth or Dare | ✅ v2 | 5-second custom/curated vote, taker chooses truth/dare, alternating giver/taker prompts, in-panel Q&A, 72-card deck, auto-erase on end |
 | Red Flag / Green Flag | ✅ v1 | 6 statements × 10 s, private simultaneous red/green call, hidden-answer presence, match % at the end, auto-erase |
 | One Truth, Two Lies | ✅ v1 | 5 rounds, truth/lie/lie writing, server shuffle, hidden truth, one guess each, endless-score recap, auto-erase |
@@ -36,7 +37,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Kill switches | ✅ | chat, matching, connections, games; safety actions never gated |
 | Observability | ✅ | `/health/*`, `/status`, token-protected `/metrics`, JSON logs, optional Sentry |
 | Backup / restore | ✅ | `ops/backup.ps1`, `ops/restore-drill.ps1`, verified drill |
-| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Tic Tac Toe/Truth or Dare v2/Red Flag Green Flag/One Truth Two Lies/Never Have I Ever/report/end; CI job configured |
+| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Tic Tac Toe/Guess the Drawing/Truth or Dare v2/Red Flag Green Flag/One Truth Two Lies/Never Have I Ever/report/end; CI job configured |
 | Load test | ✅ | documented local breaking point at 500–600 sockets |
 | Daily retention | ✅ | in-process daily sweep + manual CLI/dry run |
 | Campus/city launch seed | 📋 | operational checklist in `docs/RUNBOOK.md`; real invited people only |
@@ -46,6 +47,78 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Guess the Drawing
+
+**Goal:** a seventh in-chat game where one person draws a server-chosen word and
+the other guesses it, live, without leaving the chat or adding a media pipeline.
+Drawings are vector strokes streamed over the existing socket — nothing is
+stored as an image and no new dependency is introduced.
+
+**What shipped:**
+
+- **Server-owned words and turns.** `backend/app/games/doodle.py` owns an
+  84-word curated deck with aliases, the round rotation, hints, scoring, stroke
+  validation and the untrusted-JSON parser. Four rounds by default (2–6); the
+  host draws first and the pen alternates every round. The client never chooses
+  or stores the word.
+- **Secret word stays secret.** While a round is drawing, the shared
+  `game.state` view has `word: null`; the artist gets a targeted
+  `game.doodle.word` on their private `user_channel`, and only the artist's
+  reconnect snapshot includes the word. After the reveal both people see it.
+  The completed game scrubs words, guesses and strokes, keeping neutral round
+  results and scores.
+- **Vector strokes, not images.** The artist streams transient
+  `game.doodle.live` chunks for the partner's preview, then commits one
+  `game.doodle.stroke` with normalized 0–1000 points. Committed strokes are
+  stored, ordered, capped (160 strokes / 600 points each / 8000 points total)
+  and idempotent; live chunks are unacked and dropped after each stroke. Undo
+  and clear are artist-only. The server validates the fixed colour/width/tool
+  sets, so the wire contract cannot drift from the toolbar.
+- **Guessing, skipping and timeouts.** The guesser gets 40-character guesses;
+  correctness is server-side against the word plus aliases. 100 base points
+  plus up to 50 speed points, with remaining time deciding the round. The
+  artist can give up, either person can advance the reveal, and the 60-second
+  drawing / 6-second reveal deadlines resolve safely so the chat never freezes.
+  A forced-deadline `game.resolve` and the maintenance sweep are the fallback.
+- **Reconnect and lifecycle.** The existing invite/accept/decline/leave flow,
+  60-second invite expiry, match-end abandonment and `open_for_match` reconnect
+  snapshot all carry the game. No migration: `games.state` already exists and
+  `game_type` is already VARCHAR(32).
+- **A spectacular but quiet UI.** One chat-menu entry opens a warm paper canvas
+  with a dot grid, pen/eraser, seven inks, three widths, undo/clear/give up,
+  a pinned secret-word card, hint letters, a live guess feed and a reveal
+  banner. The final recap keeps the score and round-by-round history, erases the
+  art and words, and offers `Play again`. One compact strip carries the active
+  turn, clock and `Open canvas`, or the finished result. Report/block stay in
+  the chat menu; `End game` is always reachable.
+- **Events and env.** New `game.doodle.live`, `game.doodle.stroke`,
+  `game.doodle.undo`, `game.doodle.clear`, `game.doodle.guess`,
+  `game.doodle.skip`, `game.doodle.next` and `game.doodle.peek`, plus targeted
+  `game.doodle.word`. `DOODLE_ROUNDS=4` (2–6),
+  `DOODLE_DRAWING_SECONDS=60` (30–120), `DOODLE_REVEAL_SECONDS=6` (3–15),
+  `DOODLE_STROKE_RATE_LIMIT=1800` and
+  `DOODLE_STROKE_RATE_WINDOW_SECONDS=60`. The contract is documented first in
+  `docs/PROTOCOL.md`.
+
+**Verified locally (2026-12-12):**
+
+- `ruff check app tests` clean.
+- Pure rules: **27 passed** (`tests/test_doodle_rules.py`) — deck/privacy,
+  rotation, stroke validation, guesses/aliases, speed scoring, timeouts, undo,
+  clear, scrub and payload tampering.
+- Two-session realtime: **2 passed** (`tests/test_doodle_realtime.py`) —
+  invite/accept, targeted word only for the artist, live relay, committed
+  stroke, guess/reveal, skip/next, reconnect word snapshot, timeout resolution
+  and the scrubbed result.
+- Full backend suite: **273 passed in 195 s** against real Postgres `5434` +
+  Redis `6380`.
+- `npm run build` passes.
+- Playwright: **3 passed (1.3 m)**, including a full two-browser doodle game
+  (invite, secret word, draw, guess, reveal, skip, four rounds, final recap,
+  reopen from the strip, safety panel reachable again).
 
 ---
 
