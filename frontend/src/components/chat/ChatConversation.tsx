@@ -5,6 +5,7 @@ import {
   Flag,
   Gamepad2,
   Grid3x3,
+  Heart,
   Link2,
   ListChecks,
   MoreHorizontal,
@@ -26,6 +27,7 @@ import type {
   GameResultPayload,
   GameType,
   GameView,
+  NhieAnswer,
   RgfChoice,
   TodFormat,
   TodMode,
@@ -36,6 +38,10 @@ import { Avatar } from "../Avatar";
 import { ConnectFourDialog } from "./ConnectFour";
 import { GameBar } from "./GameBar";
 import { IcebreakerDeck } from "./IcebreakerDeck";
+import {
+  NeverHaveIEverDialog,
+  NhieToneDialog,
+} from "./NeverHaveIEver";
 import { PresenceNotice } from "./PresenceNotice";
 import { RedGreenFlagDialog } from "./RedGreenFlag";
 import { TwoLiesDialog } from "./TwoLies";
@@ -77,6 +83,8 @@ export function ChatConversation({
   onFlag,
   onWrite,
   onGuess,
+  onNhieAnswer,
+  onNhieNext,
   onDrawCard,
   onChooseCard,
   onAnswer,
@@ -114,6 +122,8 @@ export function ChatConversation({
   onFlag: (gameId: string, choice: RgfChoice) => boolean;
   onWrite: (gameId: string, statements: string[]) => boolean;
   onGuess: (gameId: string, statementId: string) => boolean;
+  onNhieAnswer: (gameId: string, answer: NhieAnswer) => boolean;
+  onNhieNext: (gameId: string) => boolean;
   onDrawCard: (gameId: string, mode: TodMode) => boolean;
   onChooseCard: (gameId: string, choice: TodChoice) => boolean;
   onAnswer: (gameId: string, text: string) => boolean;
@@ -127,6 +137,7 @@ export function ChatConversation({
   const [deckOpen, setDeckOpen] = useState(false);
   const [gameOpen, setGameOpen] = useState(false);
   const [todPickerOpen, setTodPickerOpen] = useState(false);
+  const [nhiePickerOpen, setNhiePickerOpen] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -141,6 +152,10 @@ export function ChatConversation({
       : null;
   const liveTwoLies =
     liveGame?.game === "two_lies" ? liveGame.two_lies ?? null : null;
+  const liveNhie =
+    liveGame?.game === "never_have_i_ever"
+      ? liveGame.never_have_i_ever ?? null
+      : null;
   const openBoard = Boolean(liveGame && liveGame.status === "active");
   const gameOpenable = Boolean(
     liveGame && (liveGame.status === "invited" || liveGame.status === "active"),
@@ -158,9 +173,13 @@ export function ChatConversation({
           ? liveGame.status === "invited"
             ? "One Truth, Two Lies invite"
             : "Open One Truth, Two Lies"
-          : liveGame?.status === "invited"
-            ? "Connect 4 invite"
-            : "Open Connect 4";
+          : liveGame?.game === "never_have_i_ever"
+            ? liveGame.status === "invited"
+              ? "Never Have I Ever invite"
+              : "Open Never Have I Ever"
+            : liveGame?.status === "invited"
+              ? "Connect 4 invite"
+              : "Open Connect 4";
 
   useEffect(() => {
     // Accepting the invite publishes game.started for both people; opening the
@@ -176,7 +195,8 @@ export function ChatConversation({
       liveGame?.status === "completed" &&
       (liveTod?.phase === "complete" ||
         liveRgf?.phase === "complete" ||
-        liveTwoLies?.phase === "complete")
+        liveTwoLies?.phase === "complete" ||
+        liveNhie?.phase === "complete")
     ) {
       setGameOpen(true);
     }
@@ -186,6 +206,7 @@ export function ChatConversation({
     liveTod?.phase,
     liveRgf?.phase,
     liveTwoLies?.phase,
+    liveNhie?.phase,
   ]);
 
   const openCurrentGame = () => {
@@ -220,6 +241,13 @@ export function ChatConversation({
     onClearGameError();
     setGameOpen(false);
     onInviteGame("two_lies");
+  };
+
+  const startNeverHaveIEver = () => {
+    setMenuOpen(false);
+    onClearGameError();
+    setGameOpen(false);
+    setNhiePickerOpen(true);
   };
 
   useEffect(() => {
@@ -391,6 +419,8 @@ export function ChatConversation({
                         <Flag size={15} aria-hidden />
                       ) : liveGame?.game === "two_lies" ? (
                         <ListChecks size={15} aria-hidden />
+                      ) : liveGame?.game === "never_have_i_ever" ? (
+                        <Heart size={15} aria-hidden />
                       ) : (
                         <Gamepad2 size={15} aria-hidden />
                       )}
@@ -429,6 +459,14 @@ export function ChatConversation({
                       >
                         <ListChecks size={15} aria-hidden />
                         Play One Truth, Two Lies
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={startNeverHaveIEver}
+                      >
+                        <Heart size={15} aria-hidden />
+                        Play Never Have I Ever
                       </button>
                     </>
                   )
@@ -612,6 +650,20 @@ export function ChatConversation({
             }}
           />
 
+          <NhieToneDialog
+            open={nhiePickerOpen}
+            partnerName={match.partner.display_name}
+            error={gameError}
+            onClose={() => {
+              setNhiePickerOpen(false);
+              onClearGameError();
+            }}
+            onInvite={(tone) => {
+              const sent = onInviteGame("never_have_i_ever", tone);
+              if (sent) setNhiePickerOpen(false);
+            }}
+          />
+
           <TruthOrDareDialog
             open={gameOpen && liveGame?.game === "truth_or_dare"}
             game={liveGame?.game === "truth_or_dare" ? liveGame : null}
@@ -718,9 +770,44 @@ export function ChatConversation({
             }}
           />
 
+          <NeverHaveIEverDialog
+            open={gameOpen && liveGame?.game === "never_have_i_ever"}
+            game={liveGame?.game === "never_have_i_ever" ? liveGame : null}
+            result={gameResult}
+            selfId={selfId}
+            partnerName={match.partner.display_name}
+            error={gameError}
+            onAnswer={(gameId, answer) => onNhieAnswer(gameId, answer)}
+            onNext={(gameId) => onNhieNext(gameId)}
+            onResolve={(gameId) => onResolveVote(gameId)}
+            onAccept={(gameId) => {
+              const sent = onAcceptGame(gameId);
+              if (sent) setGameOpen(true);
+              return sent;
+            }}
+            onDecline={(gameId) => {
+              const sent = onDeclineGame(gameId);
+              setGameOpen(false);
+              return sent;
+            }}
+            onLeave={(gameId) => {
+              if (onLeaveGame(gameId)) {
+                setGameOpen(false);
+                return true;
+              }
+              return false;
+            }}
+            onPlayAgain={(tone) => onInviteGame("never_have_i_ever", tone)}
+            onClose={() => {
+              setGameOpen(false);
+              onClearGameError();
+            }}
+          />
+
           {liveGame?.game !== "truth_or_dare" &&
           liveGame?.game !== "red_green_flag" &&
-          liveGame?.game !== "two_lies" ? (
+          liveGame?.game !== "two_lies" &&
+          liveGame?.game !== "never_have_i_ever" ? (
             <ConnectFourDialog
               open={gameOpen}
               game={liveGame}

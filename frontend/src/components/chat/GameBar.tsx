@@ -2,6 +2,7 @@ import {
   Flag,
   Flame,
   Gamepad2,
+  Heart,
   HelpCircle,
   ListChecks,
   Sparkles,
@@ -10,6 +11,7 @@ import { useEffect, useState } from "react";
 import type { GameNudge, GameView, TodMode } from "../../lib/types";
 import { NudgeButton, todToneLabel } from "./TruthOrDare";
 import { GameClock } from "./GameClock";
+import { nhieResultLabel, nhieToneLabel } from "./NeverHaveIEver";
 
 function modeIcon(mode: TodMode) {
   return mode === "truth" ? (
@@ -53,6 +55,8 @@ export function GameBar({
   const rgf =
     game?.game === "red_green_flag" ? game.red_green_flag ?? null : null;
   const tl = game?.game === "two_lies" ? game.two_lies ?? null : null;
+  const nhie =
+    game?.game === "never_have_i_ever" ? game.never_have_i_ever ?? null : null;
 
   useEffect(() => {
     setPending(null);
@@ -66,6 +70,8 @@ export function GameBar({
     rgf?.round,
     tl?.phase,
     tl?.round,
+    nhie?.phase,
+    nhie?.round,
     error,
   ]);
 
@@ -78,8 +84,14 @@ export function GameBar({
       ? "Red Flag / Green Flag"
       : tl
         ? "One Truth, Two Lies"
-        : "Connect 4";
-  const tone = tod ? todToneLabel(tod.tone) : null;
+        : nhie
+          ? "Never Have I Ever"
+          : "Connect 4";
+  const tone = tod
+    ? todToneLabel(tod.tone)
+    : nhie
+      ? nhieToneLabel(nhie.tone)
+      : null;
   const receivedNudge =
     nudge?.gameId === game.game_id && nudge.bySessionId !== selfId;
   const errorLine = error ? (
@@ -157,6 +169,26 @@ export function GameBar({
     );
   }
 
+  if (nhie && (game.status === "completed" || nhie.phase === "complete")) {
+    const revealed = nhie.history.filter(
+      (entry) => entry.result !== "missed",
+    ).length;
+    return (
+      <div className="game-invite is-active is-complete" role="status">
+        <Heart size={15} aria-hidden />
+        <span className="game-invite-copy">
+          Never Have I Ever · {revealed} of {nhie.max_rounds} revealed
+          {nhie.missed_rounds > 0 ? ` · ${nhie.missed_rounds} missed` : ""}
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            View recap
+          </button>
+        </span>
+      </div>
+    );
+  }
+
   if (game.status === "invited") {
     return (
       <div className="game-invite" role="status">
@@ -166,6 +198,8 @@ export function GameBar({
           <Flag size={15} aria-hidden />
         ) : tl ? (
           <ListChecks size={15} aria-hidden />
+        ) : nhie ? (
+          <Heart size={15} aria-hidden />
         ) : (
           <Gamepad2 size={15} aria-hidden />
         )}
@@ -221,7 +255,7 @@ export function GameBar({
 
   if (game.status !== "active") return null;
 
-  if (!tod && !rgf && !tl) {
+  if (!tod && !rgf && !tl && !nhie) {
     return (
       <div className="game-invite is-active" role="status">
         <Gamepad2 size={15} aria-hidden />
@@ -446,6 +480,100 @@ export function GameBar({
           <span className="game-bar-nudge">
             {" "}
             · <GameClock deadline={game.turn_deadline_at} urgentBelow={4} />
+          </span>
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            See the reveal
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={Boolean(pending)}
+            onClick={() => act("leave", () => onLeave(game.game_id))}
+          >
+            End
+          </button>
+        </span>
+        {errorLine}
+      </div>
+    );
+  }
+
+  if (nhie) {
+    const roundLabel = `Prompt ${Math.min(nhie.round, nhie.max_rounds)} of ${nhie.max_rounds}`;
+    const myLocked = Boolean(
+      selfId && nhie.answered_session_ids.includes(selfId),
+    );
+    const theirLocked = nhie.answered_session_ids.some(
+      (sessionId) => sessionId !== selfId,
+    );
+
+    if (nhie.phase === "answering" && nhie.prompt) {
+      return (
+        <div className="game-invite is-active is-prompt" role="status">
+          <Heart size={15} aria-hidden />
+          <span className="game-invite-copy">
+            <span className="game-bar-kicker">
+              {myLocked
+                ? "Your answer is locked"
+                : theirLocked
+                  ? `${partnerName} is locked in`
+                  : "Never have I ever"} · {roundLabel}
+              <span className="game-bar-nudge">
+                {" "}
+                · <GameClock deadline={game.turn_deadline_at} urgentBelow={5} />
+              </span>
+            </span>
+            <span className="game-bar-prompt">
+              “{nhie.prompt.text}”
+            </span>
+          </span>
+          <span className="game-invite-actions">
+            {myLocked ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={onOpen}
+              >
+                View panel
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={onOpen}
+              >
+                Answer in panel
+              </button>
+            )}
+            <button
+              type="button"
+              className="text-button"
+              disabled={Boolean(pending)}
+              onClick={() => act("leave", () => onLeave(game.game_id))}
+            >
+              End
+            </button>
+          </span>
+          {errorLine}
+        </div>
+      );
+    }
+
+    return (
+      <div className="game-invite is-active is-prompt" role="status">
+        <Heart size={15} aria-hidden />
+        <span className="game-invite-copy">
+          <span className="game-bar-kicker">
+            The reveal · {nhieResultLabel(nhie.result)} · {roundLabel}
+            <span className="game-bar-nudge">
+              {" "}
+              · <GameClock deadline={game.turn_deadline_at} urgentBelow={4} />
+            </span>
+          </span>
+          <span className="game-bar-prompt">
+            Both answers are in. Open the panel to see them together.
           </span>
         </span>
         <span className="game-invite-actions">

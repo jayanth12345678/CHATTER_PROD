@@ -29,10 +29,12 @@ from app.models.enums import GameStatus, GameType
 
 
 def _game_type_enum() -> Enum:
+    # Wide enough for `never_have_i_ever` (17 chars) and room to grow; the
+    # column is a plain VARCHAR because the enum is non-native.
     return Enum(
         GameType,
         native_enum=False,
-        length=16,
+        length=32,
         values_callable=lambda members: [member.value for member in members],
         validate_strings=True,
     )

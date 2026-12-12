@@ -17,6 +17,7 @@ import type {
   KeepUiState,
   MatchContext,
   MatchPayload,
+  NhieAnswer,
   PartnerView,
   QueueJoinedPayload,
   QueueState,
@@ -948,6 +949,22 @@ export function useChatSocket({
     [sendFrame],
   );
 
+  const answerNhie = useCallback(
+    (gameId: string, answer: NhieAnswer) => {
+      setGameError(null);
+      return sendFrame("game.nhie.answer", { game_id: gameId, answer });
+    },
+    [sendFrame],
+  );
+
+  const nextNhie = useCallback(
+    (gameId: string) => {
+      setGameError(null);
+      return sendFrame("game.nhie.next", { game_id: gameId });
+    },
+    [sendFrame],
+  );
+
   const chooseCard = useCallback(
     (
       gameId: string,
@@ -1123,6 +1140,8 @@ export function useChatSocket({
     submitFlag,
     writeStatements,
     guessStatement,
+    answerNhie,
+    nextNhie,
     chooseCard,
     answerPrompt,
     passRound,

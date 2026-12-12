@@ -96,11 +96,12 @@ class GameRepository:
         """Called when the conversation ends; a board cannot outlive its room.
 
         Truth or Dare stores prompt/answer text in its state JSON, Red Flag
-        / Green Flag stores statement text and private choices, and One Truth,
-        Two Lies stores topics, written statements and guesses. When the room
-        closes there is no game left to reconnect to, so those states are
-        dropped rather than kept. Connect 4 keeps its board for the audit trail
-        because it contains no free text.
+        / Green Flag stores statement text and private choices, One Truth,
+        Two Lies stores topics, written statements and guesses, and Never Have
+        I Ever stores prompts and answers. When the room closes there is no
+        game left to reconnect to, so those states are dropped rather than
+        kept. Connect 4 keeps its board for the audit trail because it contains
+        no free text.
         """
         await self._db.execute(
             update(Game)
@@ -120,6 +121,7 @@ class GameRepository:
                                 GameType.TRUTH_OR_DARE,
                                 GameType.RED_GREEN_FLAG,
                                 GameType.TWO_LIES,
+                                GameType.NEVER_HAVE_I_EVER,
                             ]
                         ),
                         None,

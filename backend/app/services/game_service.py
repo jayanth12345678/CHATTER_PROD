@@ -1,4 +1,5 @@
-"""In-chat games: Connect 4, Truth or Dare, Red Flag / Green Flag and Two Lies.
+"""In-chat games: Connect 4, Truth or Dare, Red Flag / Green Flag, Two Lies and
+Never Have I Ever.
 
 The chat never yields control: an invite is a normal event, a decline leaves the
 conversation untouched, and a game is a panel the pair can close. Every action
@@ -36,6 +37,15 @@ shuffles each set and keeps the truth id private until both guesses are in.
 Only the reveal carries statement text; completion scrubs the topic, both sets,
 the guesses and the seats while keeping the scoreline.
 
+Never Have I Ever is a simultaneous private-answer game:
+
+    answering -> reveal -> next prompt | complete
+
+Both people see one curated prompt and privately answer have/never. Neither
+answer leaves the server until both are locked in, then both reveal together.
+An unanswered round is missed and never exposes the lone answer. Completion
+scrubs the prompts and answers while keeping neutral per-round result kinds.
+
 The maintenance sweep auto-advances an expired turn so a game cannot freeze the
 chat. A closed game is scrubbed of prompt/answer text, statement text and
 private choices before it is stored or published.
@@ -55,6 +65,7 @@ from app.core.errors import AppError, rate_limited
 from app.core.security import now_utc
 from app.db.redis import get_redis
 from app.games import connect4
+from app.games import never_have_i_ever as nhie
 from app.games import red_green_flag as rgf
 from app.games import truth_or_dare as tod
 from app.games import two_lies as tl
@@ -67,6 +78,10 @@ from app.repositories.matches import MatchRepository
 from app.repositories.sessions import SessionRepository
 from app.schemas import (
     GameView,
+    NeverHaveIEverAnswer,
+    NeverHaveIEverPrompt,
+    NeverHaveIEverRound,
+    NeverHaveIEverView,
     RedGreenFlagStatement,
     RedGreenFlagView,
     TruthOrDareView,
@@ -165,6 +180,22 @@ class GameService:
                 session.id,
                 partner.id,
                 max_rounds=self._settings.two_lies_rounds,
+            )
+        elif game_type == GameType.NEVER_HAVE_I_EVER:
+            normalized = nhie.normalize_tone(tone)
+            if normalized is None:
+                raise AppError(
+                    "GAME_OPTION_INVALID",
+                    "Pick a tone before inviting someone to Never Have I Ever.",
+                    status_code=422,
+                )
+            # The prompt deck is dealt on accept, so the invite cannot leak the
+            # first prompt to someone who has not agreed to play.
+            initial_state = nhie.new_state(
+                session.id,
+                partner.id,
+                normalized,
+                max_rounds=self._settings.never_have_i_ever_rounds,
             )
         elif tone is not None:
             raise AppError(
@@ -282,7 +313,7 @@ class GameService:
                 game.board = []
                 game.moves = 0
                 self._set_rgf_turn(game, now)
-            else:
+            elif game.game_type == GameType.TWO_LIES:
                 try:
                     state = tl.begin(state)
                 except ValueError:
@@ -292,6 +323,19 @@ class GameService:
                 game.board = []
                 game.moves = 0
                 self._set_two_lies_turn(game, state, now)
+            elif game.game_type == GameType.NEVER_HAVE_I_EVER:
+                try:
+                    state = nhie.begin(state)
+                except ValueError:
+                    await self._abandon(game, db, reason="error", now=now)
+                    raise self._unavailable() from None
+                game.state = state
+                game.board = []
+                game.moves = 0
+                self._set_nhie_turn(game, state, now)
+            else:
+                await self._abandon(game, db, reason="error", now=now)
+                raise self._unavailable()
 
         await db.commit()
         await self._publish(game.match_id, "game.started", self._view(game))
@@ -480,6 +524,72 @@ class GameService:
         await self._publish(game.match_id, "game.state", self._view(game))
         return game
 
+    async def nhie_answer(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        answer: str,
+    ) -> Game:
+        """Lock one private Never Have I Ever answer for the open prompt.
+
+        The partner sees only that an answer arrived, never the choice. Both
+        answers open the reveal together; one answer keeps the original prompt
+        deadline instead of extending it.
+        """
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._nhie_action_game(db, session, game_id)
+        if state["phase"] != "answering":
+            raise self._phase_error("That prompt is already closed.")
+        try:
+            next_state = nhie.answer(state, session.id, answer)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_ANSWER_INVALID", str(exc), status_code=422
+            ) from exc
+
+        game.state = next_state
+        game.moves = nhie.closed_rounds(next_state)
+        if next_state["phase"] == "reveal":
+            self._set_nhie_turn(game, next_state, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        return game
+
+    async def nhie_next(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+    ) -> Game:
+        """Advance an open reveal without waiting for the reveal clock.
+
+        Either participant may move the pair on; the first tap wins and a
+        duplicate or stale tap is a harmless conflict.
+        """
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._nhie_action_game(db, session, game_id)
+        if state["phase"] != "reveal":
+            raise self._phase_error("That reveal is already over.")
+        next_state = nhie.next_round(state)
+        game.moves = nhie.closed_rounds(next_state)
+        if nhie.is_complete(next_state):
+            self._mark_nhie_complete(game, next_state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result",
+                {**self._view(game), "reason": "finished"},
+            )
+            return game
+        game.state = next_state
+        self._set_nhie_turn(game, next_state, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        return game
+
     async def resolve_vote(
         self, db: AsyncSession, session: AnonymousSession, game_id: uuid.UUID
     ) -> Game:
@@ -528,6 +638,27 @@ class GameService:
             if game.turn_deadline_at is None or game.turn_deadline_at > now:
                 return game
             completed = self._apply_two_lies_timeout(game, state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result" if completed else "game.state",
+                {
+                    **self._view(game),
+                    **({"reason": "finished"} if completed else {}),
+                },
+            )
+            return game
+
+        if game.game_type == GameType.NEVER_HAVE_I_EVER:
+            if game.status != GameStatus.ACTIVE:
+                raise self._unavailable()
+            state = self._state_or_none(game)
+            if state is None:
+                await self._abandon(game, db, reason="error", now=now)
+                raise self._unavailable()
+            if game.turn_deadline_at is None or game.turn_deadline_at > now:
+                return game
+            completed = self._apply_nhie_timeout(game, state, now)
             await db.commit()
             await self._publish(
                 game.match_id,
@@ -842,6 +973,9 @@ class GameService:
         elif game.game_type == GameType.TWO_LIES:
             # A two-lies timeout closes the phase instead of freezing the game.
             self._apply_two_lies_timeout(game, state, now)
+        elif game.game_type == GameType.NEVER_HAVE_I_EVER:
+            # A timed-out prompt is missed, never a frozen game.
+            self._apply_nhie_timeout(game, state, now)
         else:
             # A Truth or Dare timeout is a passed round, not a dead game.
             self._apply_tod_timeout(game, state, now)
@@ -888,6 +1022,9 @@ class GameService:
             state = self._state_or_none(game)
             if state is None or (
                 game.game_type == GameType.RED_GREEN_FLAG and not rgf.has_round(state)
+            ) or (
+                game.game_type == GameType.NEVER_HAVE_I_EVER
+                and not nhie.has_prompt(state)
             ):
                 game.status = GameStatus.ABANDONED
                 game.ended_at = now
@@ -907,6 +1044,8 @@ class GameService:
                 completed = self._apply_rgf_timeout(game, state, now)
             elif game.game_type == GameType.TWO_LIES:
                 completed = self._apply_two_lies_timeout(game, state, now)
+            elif game.game_type == GameType.NEVER_HAVE_I_EVER:
+                completed = self._apply_nhie_timeout(game, state, now)
             else:
                 completed = self._apply_tod_timeout(game, state, now)
             payloads.append(
@@ -995,6 +1134,10 @@ class GameService:
             state = self._state_or_none(game)
             if state is not None:
                 game.state = tl.scrub_state(state)
+        elif game.game_type == GameType.NEVER_HAVE_I_EVER:
+            state = self._state_or_none(game)
+            if state is not None:
+                game.state = nhie.scrub_state(state)
 
     async def _rgf_action_game(
         self,
@@ -1133,6 +1276,83 @@ class GameService:
             seconds = self._settings.two_lies_guess_seconds
         elif phase == "reveal":
             seconds = self._settings.two_lies_reveal_seconds
+        else:
+            game.turn_deadline_at = None
+            return
+        game.turn_deadline_at = now + timedelta(seconds=seconds)
+
+    async def _nhie_action_game(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+    ) -> tuple[Game, dict, datetime]:
+        """Load an active Never Have I Ever game and close an expired phase first.
+
+        A late answer must not land on a prompt the clock already closed.
+        Applying the timeout here keeps both clients on the new prompt and turns
+        the stale action into a retryable conflict.
+        """
+        game = await self._participant_game(db, session, game_id, lock=True)
+        if (
+            game.game_type != GameType.NEVER_HAVE_I_EVER
+            or game.status != GameStatus.ACTIVE
+        ):
+            raise self._unavailable()
+        state = self._state_or_none(game)
+        if state is None:
+            now = now_utc()
+            await self._abandon(game, db, reason="error", now=now)
+            raise self._unavailable()
+        now = now_utc()
+        if game.turn_deadline_at is not None and game.turn_deadline_at <= now:
+            completed = self._apply_nhie_timeout(game, state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result" if completed else "game.state",
+                {
+                    **self._view(game),
+                    **({"reason": "finished"} if completed else {}),
+                },
+            )
+            raise AppError(
+                "GAME_TURN_ENDED",
+                "That prompt has ended. The game has moved on.",
+                status_code=409,
+            )
+        return game, state, now
+
+    def _apply_nhie_timeout(
+        self, game: Game, state: dict, now: datetime
+    ) -> bool:
+        """Close an expired prompt or reveal. Returns whether it completed."""
+        next_state = nhie.timeout_round(state)
+        game.moves = nhie.closed_rounds(next_state)
+        if nhie.is_complete(next_state):
+            self._mark_nhie_complete(game, next_state, now)
+            return True
+        game.state = next_state
+        self._set_nhie_turn(game, next_state, now)
+        return False
+
+    def _mark_nhie_complete(self, game: Game, state: dict, now: datetime) -> None:
+        """Erase prompts and answers, keeping only the neutral counts."""
+        game.state = nhie.scrub_state(state)
+        game.status = GameStatus.COMPLETED
+        game.winner_session_id = None
+        game.ended_at = now
+        game.turn_session_id = None
+        game.turn_deadline_at = None
+
+    def _set_nhie_turn(self, game: Game, state: dict, now: datetime) -> None:
+        """Both people answer at once, so there is no single turn owner."""
+        game.turn_session_id = None
+        phase = state.get("phase")
+        if phase == "answering":
+            seconds = self._settings.never_have_i_ever_answer_seconds
+        elif phase == "reveal":
+            seconds = self._settings.never_have_i_ever_reveal_seconds
         else:
             game.turn_deadline_at = None
             return
@@ -1289,6 +1509,10 @@ class GameService:
             state = tl.state_from_payload(
                 game.state, max_rounds=self._settings.two_lies_rounds
             )
+        elif game.game_type == GameType.NEVER_HAVE_I_EVER:
+            state = nhie.state_from_payload(
+                game.state, max_rounds=self._settings.never_have_i_ever_rounds
+            )
         elif game.game_type == GameType.TRUTH_OR_DARE:
             state = tod.state_from_payload(
                 game.state, max_rounds=self._settings.truth_or_dare_rounds
@@ -1315,6 +1539,7 @@ class GameService:
         truth_or_dare: TruthOrDareView | None = None
         red_green_flag: RedGreenFlagView | None = None
         two_lies: TwoLiesView | None = None
+        never_have_i_ever: NeverHaveIEverView | None = None
         if game.game_type == GameType.CONNECT4:
             board = connect4.board_from_payload(game.board) or connect4.empty_board()
         else:
@@ -1429,6 +1654,45 @@ class GameService:
                         TwoLiesRound(**entry) for entry in state["history"]
                     ],
                 )
+            elif state is not None and game.game_type == GameType.NEVER_HAVE_I_EVER:
+                phase = state["phase"]
+                prompt = nhie.current_prompt(state)
+                # Both answers exist in the stored state as soon as the reveal
+                # opens, but the wire only carries them in `reveal`. An
+                # answering frame exposes who locked in, never what they chose.
+                revealed = (
+                    [
+                        NeverHaveIEverAnswer(
+                            session_id=uuid.UUID(str(item["session_id"])),
+                            answer=item["answer"],
+                        )
+                        for item in state["answers"]
+                    ]
+                    if phase == "reveal"
+                    else []
+                )
+                tally = nhie.counts(state)
+                never_have_i_ever = NeverHaveIEverView(
+                    tone=state["tone"],
+                    round=state["round"],
+                    max_rounds=state["max_rounds"],
+                    phase=phase,
+                    prompt=(
+                        NeverHaveIEverPrompt(**prompt) if prompt is not None else None
+                    ),
+                    answered_session_ids=[
+                        uuid.UUID(item) for item in nhie.answered_session_ids(state)
+                    ],
+                    answers=revealed,
+                    result=nhie.current_result(state),
+                    both_have_rounds=tally["both_have"],
+                    one_has_rounds=tally["one_has"],
+                    both_never_rounds=tally["both_never"],
+                    missed_rounds=tally["missed"],
+                    history=[
+                        NeverHaveIEverRound(**entry) for entry in state["history"]
+                    ],
+                )
         return GameView(
             game_id=game.id,
             game=game.game_type,
@@ -1445,6 +1709,7 @@ class GameService:
             truth_or_dare=truth_or_dare,
             red_green_flag=red_green_flag,
             two_lies=two_lies,
+            never_have_i_ever=never_have_i_ever,
         ).model_dump(mode="json")
 
     async def _publish(self, match_id: uuid.UUID, event: str, payload: dict) -> None:

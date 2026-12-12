@@ -565,16 +565,63 @@ class TwoLiesView(BaseModel):
     history: list[TwoLiesRound]
 
 
+NhieTone = Literal["cozy", "playful", "bold"]
+NhieAnswer = Literal["have", "never"]
+NhiePhase = Literal["answering", "reveal", "complete"]
+NhieResult = Literal["both_have", "one_has", "both_never", "missed"]
+
+
+class NeverHaveIEverPrompt(BaseModel):
+    """The one curated prompt both people are looking at right now."""
+
+    id: str = Field(min_length=1, max_length=40)
+    tone: NhieTone
+    text: str = Field(min_length=1, max_length=120)
+
+
+class NeverHaveIEverAnswer(BaseModel):
+    """One person's reveal-time answer. Never serialized while answering."""
+
+    session_id: UUID
+    answer: NhieAnswer
+
+
+class NeverHaveIEverRound(BaseModel):
+    """One closed round. The result is neutral and carries no answer detail."""
+
+    round: int = Field(ge=1, le=10)
+    result: NhieResult
+
+
+class NeverHaveIEverView(BaseModel):
+    """The authoritative game. Answers only exist once both are locked in."""
+
+    tone: NhieTone
+    round: int = Field(ge=1, le=10)
+    max_rounds: int = Field(ge=1, le=10)
+    phase: NhiePhase
+    prompt: NeverHaveIEverPrompt | None
+    answered_session_ids: list[UUID]
+    answers: list[NeverHaveIEverAnswer]
+    result: NhieResult | None
+    both_have_rounds: int = Field(ge=0, le=10)
+    one_has_rounds: int = Field(ge=0, le=10)
+    both_never_rounds: int = Field(ge=0, le=10)
+    missed_rounds: int = Field(ge=0, le=10)
+    history: list[NeverHaveIEverRound]
+
+
 class GameInvitePayload(BaseModel):
     game: GameType = GameType.CONNECT4
     tone: TodTone | None = None
 
     @model_validator(mode="after")
-    def _tone_is_for_truth_or_dare(self) -> "GameInvitePayload":
-        if self.game == GameType.TRUTH_OR_DARE and self.tone is None:
-            raise ValueError("Truth or Dare needs a tone.")
-        if self.game != GameType.TRUTH_OR_DARE and self.tone is not None:
-            raise ValueError("A tone is only used by Truth or Dare.")
+    def _tone_is_for_toned_games(self) -> "GameInvitePayload":
+        toned = (GameType.TRUTH_OR_DARE, GameType.NEVER_HAVE_I_EVER)
+        if self.game in toned and self.tone is None:
+            raise ValueError("That game needs a tone.")
+        if self.game not in toned and self.tone is not None:
+            raise ValueError("A tone is only used by toned games.")
         return self
 
 
@@ -622,6 +669,13 @@ class GameGuessPayload(BaseModel):
     statement_id: str = Field(pattern=r"^s[1-3]$")
 
 
+class GameNhieAnswerPayload(BaseModel):
+    """One private Never Have I Ever answer for the open prompt."""
+
+    game_id: UUID
+    answer: NhieAnswer
+
+
 class GameChoosePayload(BaseModel):
     """A dealt card id or a short custom prompt, never both."""
 
@@ -646,7 +700,7 @@ class GameAnswerPayload(BaseModel):
 class GameView(BaseModel):
     """Authoritative game state. Connect 4 uses `board`; Truth or Dare uses
     `truth_or_dare`; Red Flag / Green Flag uses `red_green_flag`; One Truth,
-    Two Lies uses `two_lies`."""
+    Two Lies uses `two_lies`; Never Have I Ever uses `never_have_i_ever`."""
 
     game_id: UUID
     game: GameType
@@ -663,6 +717,7 @@ class GameView(BaseModel):
     truth_or_dare: TruthOrDareView | None = None
     red_green_flag: RedGreenFlagView | None = None
     two_lies: TwoLiesView | None = None
+    never_have_i_ever: NeverHaveIEverView | None = None
 
 
 class ModerationReportView(BaseModel):
@@ -739,6 +794,8 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "game.flag": GameFlagPayload,
     "game.write": GameWritePayload,
     "game.guess": GameGuessPayload,
+    "game.nhie.answer": GameNhieAnswerPayload,
+    "game.nhie.next": GameIdPayload,
     "game.resolve": GameIdPayload,
     "game.draw": GameDrawPayload,
     "game.choose": GameChoosePayload,
@@ -765,6 +822,8 @@ ACKED_EVENTS = frozenset(
         "game.flag",
         "game.write",
         "game.guess",
+        "game.nhie.answer",
+        "game.nhie.next",
         "game.resolve",
         "game.draw",
         "game.choose",

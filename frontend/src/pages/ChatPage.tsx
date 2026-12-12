@@ -512,6 +512,8 @@ function ChatRoom({
                   onFlag={socket.submitFlag}
                   onWrite={socket.writeStatements}
                   onGuess={socket.guessStatement}
+                  onNhieAnswer={socket.answerNhie}
+                  onNhieNext={socket.nextNhie}
                   onDrawCard={socket.drawCard}
                   onChooseCard={socket.chooseCard}
                   onAnswer={socket.answerPrompt}

@@ -29,12 +29,13 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Truth or Dare | ✅ v2 | 5-second custom/curated vote, taker chooses truth/dare, alternating giver/taker prompts, in-panel Q&A, 72-card deck, auto-erase on end |
 | Red Flag / Green Flag | ✅ v1 | 6 statements × 10 s, private simultaneous red/green call, hidden-answer presence, match % at the end, auto-erase |
 | One Truth, Two Lies | ✅ v1 | 5 rounds, truth/lie/lie writing, server shuffle, hidden truth, one guess each, endless-score recap, auto-erase |
+| Never Have I Ever | ✅ v1 | 8 curated prompts (3–10), cozy/playful/bold decks, private have/never answers, shared reveal, count recap, auto-erase |
 | Moderation dashboard | ✅ v1 | internal Basic auth + CSRF, evidence snapshots, resolve/ban, audit trail, CLI fallback |
 | Turnstile bot check | ✅ | optional locally, mandatory in production; public site key via `/v1/config` |
 | Kill switches | ✅ | chat, matching, connections, games; safety actions never gated |
 | Observability | ✅ | `/health/*`, `/status`, token-protected `/metrics`, JSON logs, optional Sentry |
 | Backup / restore | ✅ | `ops/backup.ps1`, `ops/restore-drill.ps1`, verified drill |
-| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare v2/Red Flag Green Flag/One Truth Two Lies/report/end; CI job configured |
+| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare v2/Red Flag Green Flag/One Truth Two Lies/Never Have I Ever/report/end; CI job configured |
 | Load test | ✅ | documented local breaking point at 500–600 sockets |
 | Daily retention | ✅ | in-process daily sweep + manual CLI/dry run |
 | Campus/city launch seed | 📋 | operational checklist in `docs/RUNBOOK.md`; real invited people only |
@@ -44,6 +45,67 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Never Have I Ever
+
+**Goal:** a fifth in-chat game where both people privately answer the same
+curated prompt with “I have” or “Never have I”, then reveal together and talk
+about it. No winner, no scoring, no pressure.
+
+**What shipped:**
+
+- **Curated decks, one shared prompt.** `backend/app/games/never_have_i_ever.py`
+  owns three 18-prompt decks (cozy, playful, bold; 54 text-only prompts), the
+  round shuffle, answer validation, timeout transitions and the scrub. Clients
+  never send prompt text; `prompt_for_tone` only resolves a curated id. Eight
+  prompts by default, configurable 3–10.
+- **Private simultaneous answers.** Each prompt opens for 20 seconds. Both
+  people answer `have` or `never`; the wire exposes only
+  `answered_session_ids` while the prompt is open, so the partner sees “locked
+  in”, never the choice. When both answers are stored the server opens a
+  12-second reveal with both answers and one shared result:
+  `both_have`, `one_has` or `both_never`.
+- **Manual or timed advance.** Either person can send `game.nhie.next` once the
+  reveal is open. A reveal timeout advances too. An answering timeout records
+  `missed`, drops any lone answer without revealing it and moves on, so the game
+  can never freeze the chat. Clients make one safe `game.resolve` call at the
+  deadline; the maintenance sweep is the fallback.
+- **Recap without a score.** Completion publishes only
+  `both_have_rounds`, `one_has_rounds`, `both_never_rounds`, `missed_rounds` and
+  a round-by-round result history. There is no winner and the view's `result`
+  stays `null`.
+- **Ephemeral by design.** Completion, leave, decline, invite expiry, an error
+  or ending the conversation calls `scrub_state`, which keeps only tone, round,
+  max rounds and the neutral history. Prompts, both answers and the stored seats
+  are erased. The game is unranked and never changes rating or Spark.
+- **Quiet UI.** One chat-menu entry opens a tone picker; the compact strip shows
+  the current prompt, round and deadline and carries one route into the panel.
+  The modal holds invite, the two answer buttons, a private “locked” state, the
+  reveal and the count recap. Report/block stay in the chat menu and `End game`
+  is always reachable.
+- **Events and env.** New `game.nhie.answer` and `game.nhie.next`; the existing
+  invite/accept/decline/leave/state/result lifecycle is unchanged.
+  `NEVER_HAVE_I_EVER_ROUNDS=8` (3–10),
+  `NEVER_HAVE_I_EVER_ANSWER_SECONDS=20` (10–60),
+  `NEVER_HAVE_I_EVER_REVEAL_SECONDS=12` (5–30). The `tone` field is now
+  required for both Truth or Dare and Never Have I Ever and rejected for the
+  other games.
+- **Migration.** `20261212_c8e0a2b4d6f8_never_have_i_ever_state.py` widens the
+  non-native `games.game_type` VARCHAR from 16 to 32, because
+  `never_have_i_ever` is 17 characters. Downgrade removes those rows before
+  narrowing; no native enum has to be rebuilt.
+
+**Verified locally (2026-12-12):**
+
+- `ruff check app tests alembic` clean.
+- Full backend suite: **229 passed in 176 s** against real Postgres `5434` +
+  Redis `6380` (18 pure Never Have I Ever rules tests, 5 realtime tests).
+- `npm run build` passes.
+- Playwright two-browser E2E: **1 passed (41.9 s)**, now covering the tone
+  picker, the private lock, three reveals (one yes, both yes, neither), the
+  count recap, the erased recap strip and reopening the recap.
 
 ---
 

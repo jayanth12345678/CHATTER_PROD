@@ -34,6 +34,7 @@ from app.schemas import (
     GameIdPayload,
     GameInvitePayload,
     GameMovePayload,
+    GameNhieAnswerPayload,
     GameVotePayload,
     GameWritePayload,
     HelloPayload,
@@ -421,6 +422,22 @@ async def _dispatch(
                 await games.guess(
                     db, session, payload.game_id, payload.statement_id
                 )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.nhie.answer":
+            assert isinstance(payload, GameNhieAnswerPayload)
+            async with get_session_factory()() as db:
+                await games.nhie_answer(
+                    db, session, payload.game_id, payload.answer
+                )
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.nhie.next":
+            assert isinstance(payload, GameIdPayload)
+            async with get_session_factory()() as db:
+                await games.nhie_next(db, session, payload.game_id)
             await connection.send_ack(client_seq, event_type)
             return True
 

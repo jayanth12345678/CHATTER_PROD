@@ -331,6 +331,86 @@ test("two anonymous people match, chat, play, and end safely", async ({
     await tlA.getByRole("button", { name: "Close", exact: true }).click();
     await tlB.getByRole("button", { name: "Close", exact: true }).click();
 
+    // Never Have I Ever: a curated prompt is shown to both people, each answer
+    // is private until both are locked in, then both reveal together and either
+    // person can deal the next prompt. Three prompts keep the E2E short.
+    await a.getByRole("button", { name: "Chat options" }).click();
+    await a
+      .getByRole("menuitem", { name: "Play Never Have I Ever" })
+      .click();
+    await expect(a.getByRole("dialog", { name: "Pick a vibe" })).toBeVisible();
+    await a.getByRole("radio", { name: /Playful/ }).click();
+    await a.getByRole("button", { name: "Send invite" }).click();
+    await expect(
+      a.getByText(/Never Have I Ever · Playful invite sent\. Waiting for/),
+    ).toBeVisible();
+    await expect(
+      b.getByText(`${nameA} invited you to Never Have I Ever · Playful.`),
+    ).toBeVisible();
+    await b.getByRole("button", { name: "Accept" }).click();
+
+    const nhieA = a.getByRole("dialog", {
+      name: `Never Have I Ever with ${nameB}`,
+    });
+    const nhieB = b.getByRole("dialog", {
+      name: `Never Have I Ever with ${nameA}`,
+    });
+    await expect(nhieA).toBeVisible();
+    await expect(nhieB).toBeVisible();
+    await expect(nhieA.locator(".nhie-prompt-kicker")).toHaveText(
+      "Never have I ever",
+    );
+    await expect(nhieB.locator(".nhie-prompt-kicker")).toHaveText(
+      "Never have I ever",
+    );
+
+    const nhieRound = async (
+      round: number,
+      aAnswer: RegExp,
+      bAnswer: RegExp,
+      result: string,
+      nextBy: "a" | "b",
+      final = false,
+    ) => {
+      await expect(
+        nhieA.getByText(`Prompt ${round} / 3`),
+      ).toBeVisible();
+      await nhieA.getByRole("button", { name: aAnswer }).click();
+      // B only sees that A answered, never which answer was chosen.
+      await expect(nhieB.getByText(`${nameA}: locked in`)).toBeVisible();
+      await nhieB.getByRole("button", { name: bAnswer }).click();
+      await expect(nhieA.getByText(result)).toBeVisible();
+      await expect(nhieB.getByText(result)).toBeVisible();
+      const next = final
+        ? nhieA.getByRole("button", { name: "See recap" })
+        : (nextBy === "a" ? nhieA : nhieB).getByRole("button", {
+            name: "Next prompt",
+          });
+      await next.click();
+    };
+
+    await nhieRound(1, /I have/, /Never have I/, "One of you has.", "a");
+    await nhieRound(2, /I have/, /I have/, "Both of you have.", "b");
+    await nhieRound(3, /Never have I/, /Never have I/, "Neither of you has.", "a", true);
+
+    await expect(nhieA.getByText("No winner. Just a conversation.")).toBeVisible();
+    await expect(nhieA.locator(".nhie-count.is-shared strong")).toHaveText("1");
+    await expect(nhieA.locator(".nhie-count.is-split strong")).toHaveText("1");
+    await expect(nhieA.locator(".nhie-count.is-never strong")).toHaveText("1");
+    await expect(nhieA.locator(".nhie-count.is-missed strong")).toHaveText("0");
+
+    // Closing the recap leaves a quiet strip and the shared history stays
+    // reviewable; prompts and answers are erased from storage.
+    await nhieA.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(nhieA).toHaveCount(0);
+    await expect(
+      a.getByText(/Never Have I Ever · 3 of 3 revealed/),
+    ).toBeVisible();
+    await a.getByRole("button", { name: "View recap" }).click();
+    await expect(nhieA.getByText("No winner. Just a conversation.")).toBeVisible();
+    await nhieA.getByRole("button", { name: "Close", exact: true }).click();
+    await nhieB.getByRole("button", { name: "Close", exact: true }).click();
+
     // Ending is explicit and both people see the same result.
     await b.getByRole("button", { name: "Chat options" }).click();
     await b.getByRole("menuitem", { name: "End chat" }).click();

@@ -165,7 +165,8 @@ export type GameType =
   | "connect4"
   | "truth_or_dare"
   | "red_green_flag"
-  | "two_lies";
+  | "two_lies"
+  | "never_have_i_ever";
 
 export type GameStatus =
   | "invited"
@@ -302,6 +303,42 @@ export interface TwoLiesView {
   history: TwoLiesRound[];
 }
 
+export type NhieAnswer = "have" | "never";
+export type NhiePhase = "answering" | "reveal" | "complete";
+export type NhieResult = "both_have" | "one_has" | "both_never" | "missed";
+
+export interface NhiePrompt {
+  id: string;
+  tone: TodTone;
+  text: string;
+}
+
+export interface NhieAnswerEntry {
+  session_id: string;
+  answer: NhieAnswer;
+}
+
+export interface NhieRound {
+  round: number;
+  result: NhieResult;
+}
+
+export interface NeverHaveIEverView {
+  tone: TodTone;
+  round: number;
+  max_rounds: number;
+  phase: NhiePhase;
+  prompt: NhiePrompt | null;
+  answered_session_ids: string[];
+  answers: NhieAnswerEntry[];
+  result: NhieResult | null;
+  both_have_rounds: number;
+  one_has_rounds: number;
+  both_never_rounds: number;
+  missed_rounds: number;
+  history: NhieRound[];
+}
+
 export interface GameView {
   game_id: string;
   game: GameType;
@@ -318,6 +355,7 @@ export interface GameView {
   truth_or_dare?: TruthOrDareView | null;
   red_green_flag?: RedGreenFlagView | null;
   two_lies?: TwoLiesView | null;
+  never_have_i_ever?: NeverHaveIEverView | null;
 }
 
 export interface GameResultPayload extends GameView {

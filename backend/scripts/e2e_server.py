@@ -69,6 +69,12 @@ def _server_env() -> dict[str, str]:
             "TWO_LIES_WRITE_SECONDS": "120",
             "TWO_LIES_GUESS_SECONDS": "60",
             "TWO_LIES_REVEAL_SECONDS": "3",
+            # Three Never Have I Ever prompts keep the E2E short. The reveal
+            # clock is deliberately longer than the test's clicks so a manual
+            # Next prompt is what advances the round, not a race with the timer.
+            "NEVER_HAVE_I_EVER_ROUNDS": "3",
+            "NEVER_HAVE_I_EVER_ANSWER_SECONDS": "60",
+            "NEVER_HAVE_I_EVER_REVEAL_SECONDS": "20",
             "VIBE_RATING_MIN_SECONDS": "0",
             "VIBE_RATING_MIN_MESSAGES": "1",
             "VIBE_RATING_MIN_SESSION_AGE_SECONDS": "0",

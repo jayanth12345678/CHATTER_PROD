@@ -131,6 +131,14 @@ class Settings(BaseSettings):
     two_lies_write_seconds: int = Field(default=90, ge=30, le=180)
     two_lies_guess_seconds: int = Field(default=30, ge=10, le=60)
     two_lies_reveal_seconds: int = Field(default=7, ge=3, le=15)
+
+    # Never Have I Ever. Eight curated prompts by default; both people answer
+    # privately and the reveal is the shared moment. The answering clock is
+    # shorter than a writing round and the reveal lingers long enough to react,
+    # with either person able to advance it early.
+    never_have_i_ever_rounds: int = Field(default=8, ge=3, le=10)
+    never_have_i_ever_answer_seconds: int = Field(default=20, ge=10, le=60)
+    never_have_i_ever_reveal_seconds: int = Field(default=12, ge=5, le=30)
     maintenance_interval_seconds: int = Field(default=60, ge=1, le=300)
 
     # Retention. The API runs the job once per UTC day at the configured hour;
