@@ -10,14 +10,15 @@ never rated and never creates a connection; the Spark flow stays separate.
 
 Connect 4 is a board. Truth or Dare is a shared round game:
 
-    mode_vote -> giving -> answering -> next round
+    mode_vote -> choosing -> giving -> answering -> next round
 
-Both people vote on the format for five seconds. The guest gives first: they
-choose truth or dare, then pick a curated card or write a prompt. The taker
-answers inside the panel. Roles swap every round. Only the giver may draw or
-choose; only the taker may answer or pass. The maintenance sweep auto-passes an
-expired turn so a game cannot freeze the chat. A closed game is scrubbed of all
-prompt and answer text before it is stored or published.
+Both people vote on the format for five seconds. The guest chooses first: they
+pick truth or dare, then the host sees that choice and picks a curated card or
+writes a prompt. The taker answers inside the panel. Roles swap every round.
+Only the taker may draw during `choosing`; only the giver may choose during
+`giving`; only the taker may answer or pass during `answering`. The maintenance
+sweep auto-passes an expired turn so a game cannot freeze the chat. A closed
+game is scrubbed of all prompt and answer text before it is stored or published.
 """
 
 from __future__ import annotations
@@ -96,12 +97,12 @@ class GameService:
                     "Pick a tone before inviting someone to Truth or Dare.",
                     status_code=422,
                 )
-            # The host picked the tone; the guest gives first once they accept.
-            # That keeps the invitation from feeling like a host-controlled quiz.
+            # The host picked the tone and gives the opening prompt. The guest
+            # is the first taker, so the choice is never host-controlled.
             initial_state = tod.new_state(
                 normalized,
-                partner.id,
                 session.id,
+                partner.id,
                 max_rounds=self._settings.truth_or_dare_rounds,
             )
         elif tone is not None:
@@ -191,11 +192,12 @@ class GameService:
                 await self._abandon(game, db, reason="error", now=now)
                 raise self._unavailable()
             # A fresh state resets the invite clock and opens the five-second
-            # format vote. The guest is seated as the first giver.
+            # format vote. The guest is seated as the first taker, so the host
+            # gives the opening round after the taker chooses.
             state = tod.new_state(
                 state["tone"],
-                game.guest_session_id,
                 game.host_session_id,
+                game.guest_session_id,
                 max_rounds=self._settings.truth_or_dare_rounds,
             )
             game.state = state
@@ -402,18 +404,18 @@ class GameService:
         game_id: uuid.UUID,
         mode: str,
     ) -> Game:
-        """Set the round kind for the giver.
+        """Let the taker choose truth or dare for the round.
 
-        A curated game deals three cards. A custom game deals none and the
-        client opens the writing box. Switching truth/dare before sending is
-        allowed and re-deals from the deck.
+        A curated game deals three cards for the giver. A custom game deals none
+        and the giver's client opens the writing box. The choice is final, so
+        the giver sees one kind before writing the prompt.
         """
         self._assert_enabled()
         await self._action_limit(session)
         game, state, now = await self._tod_action_game(db, session, game_id)
-        if state["phase"] != "giving":
-            raise self._phase_error("It is not the giving turn right now.")
-        self._assert_giver(state, session)
+        if state["phase"] != "choosing":
+            raise self._phase_error("It is not the choosing turn right now.")
+        self._assert_taker(state, session)
         normalized_mode = tod.normalize_mode(mode)
         if normalized_mode is None:
             raise AppError(
@@ -435,10 +437,7 @@ class GameService:
             raise self._unavailable()
 
         game.state = state
-        game.turn_session_id = session.id
-        game.turn_deadline_at = now + timedelta(
-            seconds=self._settings.truth_or_dare_choose_seconds
-        )
+        self._set_tod_turn(game, state, now)
         await db.commit()
         await self._publish(game.match_id, "game.state", self._view(game))
         return game
@@ -457,7 +456,7 @@ class GameService:
         await self._action_limit(session)
         game, state, now = await self._tod_action_game(db, session, game_id)
         if state["phase"] != "giving":
-            raise self._phase_error("Pick truth or dare first.")
+            raise self._phase_error("Wait for the taker to choose truth or dare.")
         self._assert_giver(state, session)
         try:
             prompt = tod.choose_prompt(
@@ -479,10 +478,7 @@ class GameService:
             }
         )
         game.state = state
-        game.turn_session_id = uuid.UUID(str(state["taker_session_id"]))
-        game.turn_deadline_at = now + timedelta(
-            seconds=self._settings.truth_or_dare_answer_seconds
-        )
+        self._set_tod_turn(game, state, now)
         await db.commit()
         await self._publish(game.match_id, "game.state", self._view(game))
         return game
@@ -678,7 +674,7 @@ class GameService:
             game.moves = state["completed_rounds"] + state["passes"]
             self._set_tod_turn(game, state, now)
             return False
-        if state.get("phase") in ("giving", "answering"):
+        if state.get("phase") in ("choosing", "giving", "answering"):
             next_state = tod.timeout_turn(state)
             game.moves = next_state["completed_rounds"] + next_state["passes"]
             if tod.is_complete(next_state):
@@ -822,7 +818,7 @@ class GameService:
             raise rate_limited(limit.retry_after_ms)
 
     def _set_tod_turn(self, game: Game, state: dict, now: datetime) -> None:
-        """Put the turn clock on the current giver or taker.
+        """Put the turn clock on the current chooser, giver or taker.
 
         A `mode_vote` state has no single turn owner; the vote deadline was
         already set when the guest accepted, so it is left untouched.
@@ -840,6 +836,11 @@ class GameService:
             game.turn_deadline_at = now + timedelta(
                 seconds=self._settings.truth_or_dare_answer_seconds
             )
+        elif phase == "choosing":
+            game.turn_session_id = uuid.UUID(str(state["taker_session_id"]))
+            game.turn_deadline_at = now + timedelta(
+                seconds=self._settings.truth_or_dare_choose_seconds
+            )
         else:
             game.turn_session_id = uuid.UUID(str(state["giver_session_id"]))
             game.turn_deadline_at = now + timedelta(
@@ -852,6 +853,15 @@ class GameService:
             raise AppError(
                 "GAME_NOT_YOUR_TURN",
                 "It is the other person's turn to give.",
+                status_code=409,
+            )
+
+    @staticmethod
+    def _assert_taker(state: dict, session: AnonymousSession) -> None:
+        if state.get("taker_session_id") != str(session.id):
+            raise AppError(
+                "GAME_NOT_YOUR_TURN",
+                "It is the other person's turn to choose.",
                 status_code=409,
             )
 

@@ -8,13 +8,14 @@ transition can be tested without a running app.
 
 A game looks like this:
 
-    mode_vote -> giving -> answering -> (next round | complete)
+    mode_vote -> choosing -> giving -> answering -> (next round | complete)
 
 After the guest accepts, both people get a five-second format vote: use the
 curated deck or write prompts yourselves. Once the format is locked, the guest
-gives first. The giver chooses truth or dare, then picks a dealt card or writes
-a prompt. The taker answers in the panel. The round closes when the taker
-answers, passes, or the timer runs out, and the roles swap.
+chooses first. The taker picks truth or dare, the giver sees that choice and
+then deals a card or writes a prompt, and the taker answers in the panel. The
+round closes when the taker answers, passes, or the timer runs out, and the
+roles swap.
 
 The running transcript exists only while the game is active. `scrub_state`
 removes every prompt and answer before the service publishes a completed,
@@ -32,17 +33,17 @@ from typing import Any, Literal
 Tone = Literal["cozy", "playful", "bold"]
 Format = Literal["custom", "curated"]
 Mode = Literal["truth", "dare"]
-Phase = Literal["mode_vote", "giving", "answering", "complete"]
+Phase = Literal["mode_vote", "choosing", "giving", "answering", "complete"]
 HistoryStatus = Literal["answered", "passed", "timeout"]
 ModeReason = Literal["agreed", "first_vote", "only_vote", "default"]
 
 TONES: tuple[Tone, ...] = ("cozy", "playful", "bold")
 FORMATS: tuple[Format, ...] = ("custom", "curated")
 MODES: tuple[Mode, ...] = ("truth", "dare")
-PHASES = frozenset({"mode_vote", "giving", "answering", "complete"})
+PHASES = frozenset({"mode_vote", "choosing", "giving", "answering", "complete"})
 HISTORY_STATUSES = frozenset({"answered", "passed", "timeout"})
 MODE_REASONS = frozenset({"agreed", "first_vote", "only_vote", "default"})
-STATE_VERSION = 2
+STATE_VERSION = 3
 DEFAULT_ROUNDS = 6
 MAX_ROUNDS = 12
 OPTION_COUNT = 3
@@ -269,7 +270,11 @@ def new_state(
     *,
     max_rounds: int = DEFAULT_ROUNDS,
 ) -> dict[str, Any]:
-    """Create a game in `mode_vote`, with the guest already seated as giver."""
+    """Create a game in `mode_vote` with the first giver and taker seated.
+
+    The guest is the first taker, so the caller passes the host as giver and the
+    guest as taker. Roles swap after every round.
+    """
     rounds = max(1, min(int(max_rounds), MAX_ROUNDS))
     return {
         "version": STATE_VERSION,
@@ -297,7 +302,7 @@ def _lock_format(state: dict[str, Any], fmt: Format, reason: ModeReason) -> None
         {
             "format": fmt,
             "mode_reason": reason,
-            "phase": "giving",
+            "phase": "choosing",
             "round_mode": None,
             "options": [],
             "prompt": None,
@@ -430,9 +435,13 @@ def draw(
     *,
     rng: random.Random | None = None,
 ) -> list[dict[str, str]]:
-    """Set the round kind. Curated deals cards; custom leaves the writing box."""
-    if state.get("phase") != "giving":
-        raise ValueError("Pick truth or dare during the giving turn.")
+    """Let the taker pick the round kind and move to the giving phase.
+
+    A curated game deals the cards for the giver now. A custom game leaves the
+    table empty so the giver's writing box opens. The choice is final.
+    """
+    if state.get("phase") != "choosing":
+        raise ValueError("Pick truth or dare during your choosing turn.")
     fmt = normalize_format(state.get("format"))
     if fmt is None:
         raise ValueError("The format is not locked yet.")
@@ -441,6 +450,7 @@ def draw(
         raise ValueError("Pick truth or dare.")
     state["round_mode"] = normalized_mode
     state["prompt"] = None
+    state["phase"] = "giving"
     if fmt == "custom":
         state["options"] = []
         return []
@@ -470,7 +480,7 @@ def choose_prompt(
         raise ValueError("The format is not locked yet.")
     mode = normalize_mode(state.get("round_mode"))
     if mode is None:
-        raise ValueError("Pick truth or dare first.")
+        raise ValueError("Wait for the taker to choose truth or dare.")
     if fmt == "custom":
         if prompt_id is not None:
             raise ValueError("This round uses your own prompt.")
@@ -519,8 +529,8 @@ def pass_round(
 
 
 def timeout_turn(state: dict[str, Any]) -> dict[str, Any]:
-    """Close an expired giving or answering turn as a private pass."""
-    if state.get("phase") not in ("giving", "answering"):
+    """Close an expired choosing, giving or answering turn as a private pass."""
+    if state.get("phase") not in ("choosing", "giving", "answering"):
         raise ValueError("That turn is already over.")
     return advance(state, status="timeout")
 
@@ -539,7 +549,7 @@ def advance(
     """
     if status not in HISTORY_STATUSES:
         raise ValueError("unknown round status")
-    if state.get("phase") not in ("giving", "answering"):
+    if state.get("phase") not in ("choosing", "giving", "answering"):
         raise ValueError("That turn is already over.")
     prompt = state.get("prompt")
     prompt_text = (
@@ -589,7 +599,7 @@ def advance(
     else:
         next_state.update(
             {
-                "phase": "giving",
+                "phase": "choosing",
                 "giver_session_id": state.get("taker_session_id"),
                 "taker_session_id": state.get("giver_session_id"),
             }
@@ -676,7 +686,7 @@ def state_from_payload(
         return None
     if phase == "mode_vote" and fmt is not None:
         return None
-    if phase in ("giving", "answering") and fmt is None:
+    if phase in ("choosing", "giving", "answering") and fmt is None:
         return None
     reason = raw.get("mode_reason")
     if reason is not None and reason not in MODE_REASONS:
@@ -696,6 +706,10 @@ def state_from_payload(
             return None
     round_mode = raw.get("round_mode")
     if round_mode is not None and round_mode not in MODES:
+        return None
+    if phase in ("mode_vote", "choosing", "complete") and round_mode is not None:
+        return None
+    if phase in ("giving", "answering") and round_mode is None:
         return None
     votes_raw = raw.get("votes") or []
     if not isinstance(votes_raw, list) or len(votes_raw) > 2:
@@ -736,6 +750,16 @@ def state_from_payload(
         ):
             return None
         options.append({"id": option_id, "mode": option_mode, "text": option_text})
+    if phase in ("mode_vote", "choosing", "answering", "complete") and options:
+        return None
+    if phase == "giving":
+        if fmt == "custom" and options:
+            return None
+        if fmt == "curated" and (
+            not options
+            or any(option["mode"] != round_mode for option in options)
+        ):
+            return None
     prompt_raw = raw.get("prompt")
     prompt = None
     if isinstance(prompt_raw, dict):
@@ -756,7 +780,11 @@ def state_from_payload(
             "text": prompt_text,
             "source": prompt_source,
         }
-    if phase == "answering" and prompt is None:
+    if phase != "answering" and prompt is not None:
+        return None
+    if phase == "answering" and (
+        prompt is None or prompt["mode"] != round_mode
+    ):
         return None
     history_raw = raw.get("history") or []
     if not isinstance(history_raw, list) or len(history_raw) > MAX_HISTORY:
@@ -783,11 +811,19 @@ def state_from_payload(
             )
             or (entry_mode is not None and entry_mode not in MODES)
             or (entry_source is not None and entry_source not in ("deck", "custom"))
+            or (entry_source is None) != (entry_text is None)
+            or (entry_status != "answered" and entry_answer is not None)
+            or (
+                entry_status == "answered"
+                and (entry_text is None or entry_answer is None)
+            )
         ):
             return None
         try:
             entry_round = int(entry.get("round", 0))
         except (TypeError, ValueError):
+            return None
+        if not 1 <= entry_round <= rounds:
             return None
         history.append(
             {

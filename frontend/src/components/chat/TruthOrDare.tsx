@@ -1,4 +1,5 @@
 import {
+  ArrowRight,
   Check,
   Dices,
   Flame,
@@ -77,6 +78,21 @@ const FORMAT_COPY: Record<
     kicker: "Customized",
     text: "The giver writes a short prompt for the taker every round.",
     icon: Send,
+  },
+};
+
+const MODE_COPY: Record<TodTone, Record<TodMode, string>> = {
+  cozy: {
+    truth: "A warm question. Answer honestly, at your own pace.",
+    dare: "A small, gentle thing to do right here in the chat.",
+  },
+  playful: {
+    truth: "A nosy little question. Keep it light.",
+    dare: "A tiny performance. Embarrassing is the point.",
+  },
+  bold: {
+    truth: "A braver question. Share only what feels right.",
+    dare: "A flirty line or honest compliment. Keep it kind.",
   },
 };
 
@@ -320,7 +336,7 @@ function FaceDownCards({
         {choosing
           ? "is choosing truth or dare…"
           : mode
-            ? `is writing a ${mode}…`
+            ? `is preparing a ${mode}…`
             : "is choosing the format…"}
       </p>
       <span className="tod-facedown-note">No peeking. It stays a surprise.</span>
@@ -570,7 +586,7 @@ export function TruthOrDareDialog({
     ) : (
       <>
         <span className="modal-foot-note">
-          {todToneLabel(tod.tone)} · {tod.max_rounds} rounds · you give first
+          {todToneLabel(tod.tone)} · {tod.max_rounds} rounds · you choose first
         </span>
         <button
           type="button"
@@ -655,8 +671,8 @@ export function TruthOrDareDialog({
         </h3>
         <p>
           {isHost
-            ? `You picked a ${todToneLabel(tod.tone).toLowerCase()} deck. Once ${partnerName} accepts, you both get five seconds to choose the format.`
-            : `${partnerName} picked a ${todToneLabel(tod.tone).toLowerCase()} deck. You vote on the format first, then you give the opening truth or dare.`}
+            ? `You picked a ${todToneLabel(tod.tone).toLowerCase()} deck. Once ${partnerName} accepts, you both vote on the format, then ${partnerName} chooses truth or dare and you give the opening prompt.`
+            : `${partnerName} picked a ${todToneLabel(tod.tone).toLowerCase()} deck. You vote on the format first, then you choose truth or dare and ${partnerName} gives the opening prompt.`}
         </p>
         <div className="tod-invite-facts">
           <span>
@@ -824,53 +840,112 @@ export function TruthOrDareDialog({
           </section>
         ) : null}
 
+        {tod.phase === "choosing" ? (
+          isTaker ? (
+            <section className="tod-phase">
+              <div className="tod-phase-head">
+                <span className="tod-section-label">Your turn to choose</span>
+                <h3>Truth or dare?</h3>
+                <p>
+                  Pick one. {partnerName} sees your choice and then deals the card
+                  or writes the prompt for it. Your answer comes back here.
+                </p>
+              </div>
+
+              <div className="tod-choice-grid">
+                <button
+                  type="button"
+                  aria-label="Choose truth"
+                  className="tod-choice is-truth"
+                  disabled={Boolean(pending)}
+                  onClick={() =>
+                    run("truth", () => onDraw(game.game_id, "truth"))
+                  }
+                >
+                  <span className="tod-choice-glyph" aria-hidden>
+                    T
+                  </span>
+                  <span className="tod-choice-copy">
+                    <span className="tod-choice-kicker mono">Truth</span>
+                    <span className="tod-choice-title">Ask me anything</span>
+                    <span className="tod-choice-text">
+                      {MODE_COPY[tod.tone].truth}
+                    </span>
+                  </span>
+                  <ArrowRight size={16} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Choose dare"
+                  className="tod-choice is-dare"
+                  disabled={Boolean(pending)}
+                  onClick={() => run("dare", () => onDraw(game.game_id, "dare"))}
+                >
+                  <span className="tod-choice-glyph" aria-hidden>
+                    D
+                  </span>
+                  <span className="tod-choice-copy">
+                    <span className="tod-choice-kicker mono">Dare</span>
+                    <span className="tod-choice-title">Make it interesting</span>
+                    <span className="tod-choice-text">
+                      {MODE_COPY[tod.tone].dare}
+                    </span>
+                  </span>
+                  <ArrowRight size={16} aria-hidden />
+                </button>
+              </div>
+
+              <p className="tod-tip">
+                Your choice is final for this round. {partnerName} gets the next
+                one.
+              </p>
+            </section>
+          ) : (
+            <section className="tod-phase tod-phase-wait">
+              <div className="tod-phase-head">
+                <span className="tod-section-label">Their move</span>
+                <h3>{partnerName} is choosing truth or dare</h3>
+                <p>
+                  You'll see the choice here, then you deal the card or write the
+                  prompt. The chat underneath stays untouched.
+                </p>
+              </div>
+              <FaceDownCards mode={null} partnerName={partnerName} choosing />
+              <div className="tod-wait-actions">
+                <NudgeButton
+                  partnerName={partnerName}
+                  disabled={Boolean(pending)}
+                  onNudge={() => onNudge(game.game_id)}
+                />
+              </div>
+            </section>
+          )
+        ) : null}
+
         {tod.phase === "giving" ? (
           isGiver ? (
             <section className="tod-phase">
               <div className="tod-phase-head">
                 <span className="tod-section-label">Your turn to give</span>
                 <h3>
-                  Ask {partnerName} a truth or give them a dare
+                  {tod.round_mode === "dare"
+                    ? `Give ${partnerName} a dare`
+                    : `Ask ${partnerName} a truth`}
                 </h3>
                 <p>
                   {tod.format === "curated"
-                    ? "Pick a lane. The server deals three cards from the deck, and only the card you send is shared."
-                    : "Pick a lane, then write a short prompt. Your words stay inside this panel and are erased at the end."}
+                    ? "Pick one of the three cards from the deck. Only the card you send is shared."
+                    : "Write a short prompt. Your words stay inside this panel and are erased at the end."}
                 </p>
               </div>
 
-              <div className="tod-mode-switch" role="group" aria-label="Prompt type">
-                <button
-                  type="button"
-                  aria-pressed={tod.round_mode === "truth"}
-                  className={`tod-mode-tab is-truth${
-                    tod.round_mode === "truth" ? " is-active" : ""
-                  }`}
-                  disabled={Boolean(pending)}
-                  onClick={() => run("truth", () => onDraw(game.game_id, "truth"))}
-                >
-                  <HelpCircle size={14} aria-hidden />
-                  Truth
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={tod.round_mode === "dare"}
-                  className={`tod-mode-tab is-dare${
-                    tod.round_mode === "dare" ? " is-active" : ""
-                  }`}
-                  disabled={Boolean(pending)}
-                  onClick={() => run("dare", () => onDraw(game.game_id, "dare"))}
-                >
-                  <Flame size={14} aria-hidden />
-                  Dare
-                </button>
-              </div>
-
-              {tod.round_mode === null ? (
-                <p className="tod-tip">
-                  Choose truth or dare to open the{" "}
-                  {tod.format === "curated" ? "deck" : "writing box"}.
-                </p>
+              {tod.round_mode ? (
+                <div className="tod-prompt-top">
+                  <ModeBadge mode={tod.round_mode} />
+                  <span className="tod-prompt-source mono">
+                    {partnerName} chose {tod.round_mode}
+                  </span>
+                </div>
               ) : null}
 
               {tod.format === "curated" && tod.options.length > 0 ? (
@@ -946,20 +1021,19 @@ export function TruthOrDareDialog({
             <section className="tod-phase tod-phase-wait">
               <div className="tod-phase-head">
                 <span className="tod-section-label">Their move</span>
-                <h3>{partnerName} is giving</h3>
+                <h3>
+                  {partnerName} is preparing your{" "}
+                  {tod.round_mode ?? "prompt"}
+                </h3>
                 <p>
-                  They are picking truth or dare and{" "}
+                  You chose {tod.round_mode ?? "a kind"}. They are{" "}
                   {tod.format === "curated"
-                    ? "choosing a card."
-                    : "writing a prompt."}{" "}
+                    ? "picking a card."
+                    : "writing the prompt."}{" "}
                   It lands here, not in the chat.
                 </p>
               </div>
-              <FaceDownCards
-                mode={tod.round_mode}
-                partnerName={partnerName}
-                choosing={tod.round_mode === null}
-              />
+              <FaceDownCards mode={tod.round_mode} partnerName={partnerName} />
               <div className="tod-wait-actions">
                 <NudgeButton
                   partnerName={partnerName}
@@ -1066,7 +1140,8 @@ export function TruthOrDareDialog({
 
         <p className="tod-footnote">
           <Dices size={12} aria-hidden />
-          Both people take turns giving. Rounds auto-close if they run long.
+          Both people take turns choosing and giving. Rounds auto-close if they
+          run long.
         </p>
       </div>
     );

@@ -84,7 +84,7 @@ def test_no_curated_card_asks_for_contact_details_or_a_photo():
         assert not any(word in lowered for word in forbidden), prompt.text
 
 
-def test_new_state_opens_the_mode_vote_with_the_guest_as_giver():
+def test_new_state_opens_the_mode_vote_with_both_seats_seated():
     giver = uuid.uuid4()
     taker = uuid.uuid4()
     game = tod.new_state("cozy", giver, taker, max_rounds=99)
@@ -103,7 +103,7 @@ def test_new_state_opens_the_mode_vote_with_the_guest_as_giver():
 def test_matching_votes_lock_the_format_immediately():
     game, giver, taker = voting("custom")
     assert game["format"] == "custom"
-    assert game["phase"] == "giving"
+    assert game["phase"] == "choosing"
     assert game["mode_reason"] == "agreed"
     assert [vote["session_id"] for vote in game["votes"]] == [giver, taker]
     assert tod.state_from_payload(game) is not None
@@ -130,7 +130,7 @@ def test_a_lone_vote_wins_at_the_deadline_and_no_votes_default_to_curated():
     tod.resolve_vote_timeout(silent)
     assert silent["format"] == "curated"
     assert silent["mode_reason"] == "default"
-    assert silent["phase"] == "giving"
+    assert silent["phase"] == "choosing"
 
 
 def test_a_vote_is_final_and_only_participants_can_vote():
@@ -158,21 +158,23 @@ def test_curated_draw_deals_three_cards_and_custom_draw_does_not():
     assert {option["mode"] for option in options} == {"truth"}
     assert curated["round_mode"] == "truth"
     assert curated["options"] == options
+    assert curated["phase"] == "giving"
 
     custom, _, _ = voting("custom")
     assert tod.draw(custom, "dare") == []
     assert custom["round_mode"] == "dare"
     assert custom["options"] == []
+    assert custom["phase"] == "giving"
 
 
-def test_draw_can_switch_kind_before_sending_and_redeals():
+def test_draw_is_final_and_only_valid_during_the_choosing_phase():
     game, _, _ = voting("curated")
-    first = tod.draw(game, "truth")
-    second = tod.draw(game, "dare")
-    assert {option["mode"] for option in second} == {"dare"}
-    assert {option["id"] for option in first}.isdisjoint(
-        {option["id"] for option in second}
-    )
+    options = tod.draw(game, "truth")
+    assert game["phase"] == "giving"
+    with pytest.raises(ValueError, match="choosing"):
+        tod.draw(game, "dare")
+    assert {option["mode"] for option in options} == {"truth"}
+    assert game["round_mode"] == "truth"
 
 
 def test_deal_is_tone_and_mode_specific_and_avoids_seen_cards():
@@ -273,14 +275,14 @@ def test_only_the_taker_can_answer_or_pass():
         tod.answer_round(game, giver, "This should not land.")
     with pytest.raises(ValueError, match="other person"):
         tod.pass_round(game, giver)
-    assert tod.answer_round(game, taker, "A real answer.")["phase"] == "giving"
+    assert tod.answer_round(game, taker, "A real answer.")["phase"] == "choosing"
 
 
 def test_answering_closes_the_round_and_swaps_roles():
     game, giver, taker = ready_to_answer()
     nxt = tod.answer_round(game, taker, "I feel most at home around water.")
     assert nxt["round"] == 2
-    assert nxt["phase"] == "giving"
+    assert nxt["phase"] == "choosing"
     assert nxt["giver_session_id"] == taker
     assert nxt["taker_session_id"] == giver
     assert nxt["completed_rounds"] == 1
@@ -303,16 +305,29 @@ def test_passing_closes_the_round_without_storing_an_answer():
     assert nxt["taker_session_id"] == giver
 
 
-def test_timeout_before_a_prompt_is_chosen_still_advances():
+def test_timeout_before_a_choice_still_advances():
     game, giver, taker = voting("curated")
     nxt = tod.timeout_turn(game)
     assert nxt["round"] == 2
-    assert nxt["phase"] == "giving"
+    assert nxt["phase"] == "choosing"
     assert nxt["passes"] == 1
     entry = nxt["history"][-1]
     assert entry["status"] == "timeout"
     assert entry["prompt_text"] is None
     assert entry["mode"] is None
+    assert nxt["giver_session_id"] == taker
+    assert nxt["taker_session_id"] == giver
+
+
+def test_timeout_during_giving_records_the_chosen_mode():
+    game, giver, taker = giving("truth", fmt="curated")
+    nxt = tod.timeout_turn(game)
+    assert nxt["phase"] == "choosing"
+    assert nxt["passes"] == 1
+    entry = nxt["history"][-1]
+    assert entry["status"] == "timeout"
+    assert entry["mode"] == "truth"
+    assert entry["prompt_text"] is None
     assert nxt["giver_session_id"] == taker
     assert nxt["taker_session_id"] == giver
 
@@ -375,6 +390,40 @@ def test_state_from_payload_rejects_malformed_json():
     assert tod.state_from_payload({**valid, "prompt": {"text": "x"}}) is None
     assert tod.state_from_payload({**valid, "format": "curated"}) is None
     assert tod.state_from_payload({**valid, "votes": [{"session_id": "x"}]}) is None
+    assert tod.state_from_payload({**valid, "phase": "choosing"}) is None
+    assert (
+        tod.state_from_payload(
+            {
+                **valid,
+                "phase": "giving",
+                "format": "curated",
+                "round_mode": None,
+            }
+        )
+        is None
+    )
+    assert (
+        tod.state_from_payload(
+            {
+                **valid,
+                "phase": "giving",
+                "format": "curated",
+                "round_mode": "truth",
+            }
+        )
+        is None
+    )
+    assert (
+        tod.state_from_payload(
+            {
+                **valid,
+                "phase": "answering",
+                "format": "curated",
+                "round_mode": "truth",
+            }
+        )
+        is None
+    )
 
 
 def test_state_from_payload_accepts_a_complete_scrubbed_game():

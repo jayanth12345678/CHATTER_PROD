@@ -213,25 +213,95 @@ export function GameBar({
     );
   }
 
-  if (tod.phase === "giving" && tod.round_mode && isGiver) {
+  if (tod.phase === "choosing") {
     return (
       <div className="game-invite is-active" role="status">
-        {modeIcon(tod.round_mode)}
+        <Sparkles size={15} aria-hidden />
         <span className="game-invite-copy">
           <span className="game-bar-kicker">
-            Your turn to give · {roundLabel}
+            {isTaker ? "Your turn to choose" : `${partnerName} is choosing`} ·{" "}
+            {roundLabel}
             {nudgeNote}
           </span>
-          <span className={`game-bar-prompt is-${tod.round_mode}`}>
-            {tod.format === "curated"
-              ? "Pick one of three cards inside the panel."
-              : `Write a short ${tod.round_mode} for ${partnerName}.`}
+          <span className="game-bar-prompt">
+            {isTaker
+              ? "Truth or dare? Pick one inside the panel."
+              : "Truth or dare is up to them. The prompt comes next."}
           </span>
         </span>
         <span className="game-invite-actions">
-          <button type="button" className="btn btn-primary btn-sm" onClick={onOpen}>
-            Give truth/dare
+          {isTaker ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpen}
+            >
+              Choose truth or dare
+            </button>
+          ) : (
+            <NudgeButton
+              partnerName={partnerName}
+              disabled={Boolean(pending)}
+              onNudge={() => onNudge(game.game_id)}
+            />
+          )}
+          <button
+            type="button"
+            className="text-button"
+            disabled={Boolean(pending)}
+            onClick={() => act("leave", () => onLeave(game.game_id))}
+          >
+            End
           </button>
+        </span>
+        {errorLine}
+      </div>
+    );
+  }
+
+  if (tod.phase === "giving" && tod.round_mode) {
+    return (
+      <div
+        className={`game-invite is-active is-prompt${isGiver ? "" : " is-waiting"}`}
+        role="status"
+      >
+        {modeIcon(tod.round_mode)}
+        <span className="game-invite-copy">
+          <span className="game-bar-kicker">
+            {isGiver
+              ? "Your turn to give"
+              : `${partnerName} is preparing your ${tod.round_mode}`}{" "}
+            · {roundLabel}
+            {nudgeNote}
+          </span>
+          <span className={`game-bar-prompt is-${tod.round_mode}`}>
+            <span className="game-bar-mode">
+              {modeIcon(tod.round_mode)}
+              {tod.round_mode}
+            </span>
+            {isGiver
+              ? tod.format === "curated"
+                ? "Pick one of three cards inside the panel."
+                : `Write a short ${tod.round_mode} for ${partnerName}.`
+              : "It lands here, not in the chat."}
+          </span>
+        </span>
+        <span className="game-invite-actions">
+          {isGiver ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpen}
+            >
+              Give prompt
+            </button>
+          ) : (
+            <NudgeButton
+              partnerName={partnerName}
+              disabled={Boolean(pending)}
+              onNudge={() => onNudge(game.game_id)}
+            />
+          )}
           <button
             type="button"
             className="text-button"
@@ -302,11 +372,7 @@ export function GameBar({
       <Sparkles size={15} aria-hidden />
       <span className="game-invite-copy">
         Truth or Dare · {tone} · {roundLabel} ·{" "}
-        {isGiver
-          ? "your turn to give"
-          : isTaker
-            ? `${partnerName} is giving`
-            : "waiting"}
+        {isGiver ? "your turn to give" : isTaker ? "your move" : "waiting"}
         {nudgeNote}
       </span>
       <span className="game-invite-actions">
@@ -318,7 +384,7 @@ export function GameBar({
           />
         ) : null}
         <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
-          {isGiver ? "Give truth/dare" : "Open"}
+          Open game
         </button>
         <button
           type="button"

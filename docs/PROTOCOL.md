@@ -70,9 +70,9 @@ Rules:
 | `game.move` | `{"game_id":"uuid", "column":0}` | yes | Connect 4 only. Column 0–6. The server owns the board, turn order and win detection. |
 | `game.vote` | `{"game_id":"uuid", "format":"custom"\|"curated"}` | yes | Truth or Dare only, during `mode_vote`. Each person votes once and cannot change it. Both the same wins; different votes are decided by whoever voted first. A lone vote wins at the deadline; no votes means `curated`. |
 | `game.resolve` | `{"game_id":"uuid"}` | yes | Truth or Dare only. A safe client nudge after the 5-second vote deadline. The server ignores it before the deadline or outside `mode_vote`, so calling it twice is harmless. |
-| `game.draw` | `{"game_id":"uuid", "mode":"truth"\|"dare"}` | yes | Truth or Dare only, during `giving`. The giver picks truth or dare. A `curated` game deals three cards; a `custom` game opens the writing box. Repeating it changes the round kind and re-deals. |
+| `game.draw` | `{"game_id":"uuid", "mode":"truth"\|"dare"}` | yes | Truth or Dare only, during `choosing`. The taker picks truth or dare. A `curated` game deals three cards for the giver; a `custom` game opens the giver's writing box. Moves to `giving`. |
 | `game.choose` | `{"game_id":"uuid", "prompt_id":"uuid"}` or `{"game_id":"uuid", "custom_text":"..."}` | yes | Truth or Dare only, during `giving`. Curated: the giver picks one dealt card. Custom: the giver writes the prompt (1–180 characters, no links/handles/contact details). Moves to `answering`. |
-| `game.answer` | `{"game_id":"uuid", "text":"..."}` | yes | Truth or Dare only, during `answering`. Only the taker may answer. The answer is 1–500 characters, stays inside the game panel, and closes the round; roles swap for the next round. No links/handles/contact details. |
+| `game.answer` | `{"game_id":"uuid", "text":"..."}` | yes | Truth or Dare only, during `answering`. Only the taker may answer. The answer is 1–500 characters, stays inside the game panel, and closes the round; roles swap and the next round opens with a new choice. No links/handles/contact details. |
 | `game.pass` | `{"game_id":"uuid"}` | yes | Truth or Dare only, during `answering`. The taker passes privately. No penalty; the round closes and roles swap. |
 | `game.nudge` | `{"game_id":"uuid"}` | yes | Truth or Dare only. Sends a gentle `game.nudged` event to the other person. Rate-limited to once every 30 s. |
 | `game.leave` | `{"game_id":"uuid"}` | yes | Either participant ends the open invite or game at any time. The chat is unaffected. |
@@ -102,7 +102,7 @@ Rules:
 | `connection.ready` | `{connection_id, match_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. `match_id` is the Spark's source match. |
 | `game.invited` | `GameView` | A fresh invite. Both people receive it; the guest can accept or decline. |
 | `game.started` | `GameView` | The guest accepted. Connect 4 starts the board; Truth or Dare enters `mode_vote`. |
-| `game.state` | `GameView` | A vote, format lock, card, prompt, answer, pass or timeout was accepted. Both people receive the new state. |
+| `game.state` | `GameView` | A vote, format lock, truth/dare choice, card, prompt, answer, pass or timeout was accepted. Both people receive the new state. |
 | `game.nudged` | `{game_id, by_session_id}` | Truth or Dare only. A nudge from the other person; clients ignore their own. |
 | `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The game closed or completed. Custom prompts and answers are already scrubbed from the stored state. The conversation continues. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
@@ -149,9 +149,10 @@ authoritative game. A game has a **format** and each round has a **kind**:
   deals three cards). It is `null` only during `mode_vote`.
 - `mode` on a prompt/history entry is the round kind: `truth` or `dare`.
 
-The guest is the first giver; roles swap after every completed or passed round.
-The giver chooses truth or dare, then writes or picks the prompt. The taker
-answers inside the panel; the round does not move back to the chat composer.
+The guest is the first taker and the host gives first; roles swap after every
+completed or passed round. The taker chooses truth or dare, the giver sees that
+choice and then writes or picks the prompt, and the taker answers inside the
+panel. The round does not move back to the chat composer.
 
 ```json
 {
@@ -192,7 +193,7 @@ answers inside the panel; the round does not move back to the chat composer.
 }
 ```
 
-`phase` is `mode_vote`, `giving`, `answering` or `complete`.
+`phase` is `mode_vote`, `choosing`, `giving`, `answering` or `complete`.
 
 - **`mode_vote`** runs for 5 seconds after the guest accepts. `game.vote` locks a
   person's format immediately. When both votes are in, the server resolves
@@ -201,23 +202,27 @@ answers inside the panel; the round does not move back to the chat composer.
   a lone vote wins (`"only_vote"`) and no votes fall back to `curated`
   (`"default"`). Clients may call `game.resolve` at the deadline; the server
   checks the stored deadline and ignores early calls. The maintenance sweep is
-  the fallback if both clients are gone.
-- **`giving`**: only `giver_session_id` may draw or choose. A `curated` draw
-  returns three cards and `options` stays populated until one is chosen. A
-  `custom` draw leaves `options` empty and the client shows a 180-character
-  writing box. Switching truth/dare before sending is allowed and re-deals.
+  the fallback if both clients are gone. The format lock opens `choosing`.
+- **`choosing`**: only `taker_session_id` may `game.draw`. The taker picks
+  truth or dare. A `curated` draw deals three cards immediately so the giver
+  can see them; a `custom` draw leaves `options` empty and the client opens the
+  giver's 180-character writing box. The phase moves to `giving`; the choice is
+  final for the round.
+- **`giving`**: only `giver_session_id` may `game.choose`. The giver sees the
+  taker's `round_mode` and either picks one dealt card (`curated`) or writes the
+  prompt (`custom`). The accepted prompt moves the phase to `answering`.
 - **`answering`**: only `taker_session_id` may `game.answer` or `game.pass`.
   The answer is 1–500 characters and is shown to both people in the panel.
   An answer closes the round (`status: "answered"`); a pass closes it privately
-  (`status: "passed"`). Roles swap and the next round is `giving`.
+  (`status: "passed"`). Roles swap and the next round opens in `choosing`.
 - **`complete`**: the last round closed. `giver_session_id` and
   `taker_session_id` are `null`; the recap keeps `completed_rounds` and
   `passes` only.
 
-Timers are on `turn_deadline_at`: 5 seconds to vote, 3 minutes to give, and
-5 minutes to answer. A giving or answering timeout records `status: "timeout"`,
-counts as a pass, and swaps roles; the final timeout completes the game. A
-timeout never freezes the chat.
+Timers are on `turn_deadline_at`: 5 seconds to vote, 3 minutes to choose truth
+or dare, 3 minutes to give, and 5 minutes to answer. A choosing, giving or
+answering timeout records `status: "timeout"`, counts as a pass, and swaps
+roles; the final timeout completes the game. A timeout never freezes the chat.
 
 **Ephemeral by design.** While the game is active, `history` powers the running
 transcript inside the panel and survives a reconnect. On completion, leave,
@@ -497,19 +502,19 @@ chat surface: the board is a modal and the composer stays available underneath.
    picks `custom` (write your own) or `curated` (three-card deck). Each person
    votes once. Matching votes win; different votes use the first voter's format.
    A lone vote wins at the deadline; no votes fall back to the deck.
-2. The guest gives first. The giver picks truth or dare, then either writes a
-   prompt (`custom`) or picks one of three dealt cards (`curated`). The taker
-   answers inside the panel. The round closes on `game.answer` or `game.pass`;
-   roles swap and the next giver starts.
+2. The guest chooses first; the host gives first. The taker picks truth or dare;
+   the giver then either writes a prompt (`custom`) or picks one of the three
+   dealt cards (`curated`). The taker answers inside the panel. The round closes
+   on `game.answer` or `game.pass`; roles swap and the next taker chooses.
 3. The panel stays open for the whole game. A prompt landing never pushes the
    answer into the chat. Closing the panel only hides it; the game keeps its
    state. `game.leave` is the explicit end and is always available.
 4. Answers are 1–500 characters; custom prompts are 1–180. Both reject links,
    handles, emails and phone numbers. The curated decks are text-only: nothing
    asks for a photo, a call, contact details or leaving the app.
-5. A giving or answering timeout is a private pass and swaps roles. A completed
-   game keeps counts only. Leaving, declining, expiry or ending the match scrubs
-   all prompt/answer text from the stored game immediately.
+5. A choosing, giving or answering timeout is a private pass and swaps roles. A
+   completed game keeps counts only. Leaving, declining, expiry or ending the
+   match scrubs all prompt/answer text from the stored game immediately.
 6. A report or block ends the match and therefore the game. Report and block stay
    in the chat menu; the game panel never hides them.
 

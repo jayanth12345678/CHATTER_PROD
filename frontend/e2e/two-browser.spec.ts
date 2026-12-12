@@ -105,7 +105,8 @@ test("two anonymous people match, chat, play, and end safely", async ({
     await expect(a.getByText(/Connect 4 ·/)).toHaveCount(0);
 
     // Truth or Dare: the launcher sets a tone, both people vote on the format,
-    // the guest gives first, and the answer stays inside the panel.
+    // the guest chooses truth or dare first, the host gives the prompt, and the
+    // answer stays inside the panel.
     await a.getByRole("button", { name: "Chat options" }).click();
     await a.getByRole("menuitem", { name: "Play Truth or Dare" }).click();
     await expect(
@@ -137,28 +138,43 @@ test("two anonymous people match, chat, play, and end safely", async ({
     await todB.getByRole("button", { name: /Curated deck/ }).click();
     await todA.getByRole("button", { name: /Curated deck/ }).click();
     await expect(
-      todB.getByText("Your turn to give", { exact: true }),
+      todB.getByText("Your turn to choose", { exact: true }),
     ).toBeVisible();
-    await expect(todA.getByText(new RegExp(`${nameB} is giving`))).toBeVisible();
+    await expect(
+      todA.getByRole("heading", {
+        name: `${nameB} is choosing truth or dare`,
+      }),
+    ).toBeVisible();
 
-    await todB.getByRole("button", { name: "Truth", exact: true }).click();
-    await expect(todB.locator(".tod-option")).toHaveCount(3);
-    await todB.locator(".tod-option").first().click();
+    // The guest picks the kind; the host sees the choice and deals the cards.
+    await todB.getByRole("button", { name: "Choose truth" }).click();
+    await expect(
+      todA.getByText("Your turn to give", { exact: true }),
+    ).toBeVisible();
+    await expect(todA.locator(".tod-option")).toHaveCount(3);
+    await todA.locator(".tod-option").first().click();
 
     // The answer is typed inside the panel. The dialog must not auto-close on
     // either screen, and the transcript stays in the panel.
     await expect(
-      todA.getByText("Answer here, in the panel"),
+      todB.getByText("Answer here, in the panel"),
     ).toBeVisible();
     const answer = `my truth is snacks ${suffix}`;
-    await todA.getByRole("textbox", { name: "Your answer" }).fill(answer);
-    await todA.getByRole("button", { name: "Send answer" }).click();
+    await todB.getByRole("textbox", { name: "Your answer" }).fill(answer);
+    await todB.getByRole("button", { name: "Send answer" }).click();
     await expect(todA).toBeVisible();
     await expect(todB).toBeVisible();
-    await expect(todA.getByText("Your turn to give")).toBeVisible();
-    await expect(todB.getByText(new RegExp(`${nameA} is giving`))).toBeVisible();
+    await expect(
+      todA.getByText("Your turn to choose", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      todB.getByRole("heading", {
+        name: `${nameA} is choosing truth or dare`,
+      }),
+    ).toBeVisible();
     await expect(todB.locator(".tod-history")).toContainText(answer);
-    await expect(todA.getByRole("button", { name: "End game" })).toBeVisible();
+    await expect(todA.locator(".tod-history")).toContainText(answer);
+    await expect(todB.getByRole("button", { name: "End game" })).toBeVisible();
 
     // Closing the panel never touches the game. Report stays one tap from the
     // active chat, and the strip reopens the same round afterwards.
@@ -171,9 +187,11 @@ test("two anonymous people match, chat, play, and end safely", async ({
     ).toBeVisible();
     await a.getByRole("button", { name: "Cancel" }).click();
     await expect(a.getByRole("dialog")).toHaveCount(0);
-    await a.getByRole("button", { name: "Give truth/dare" }).click();
+    await a.getByRole("button", { name: "Choose truth or dare" }).click();
     await expect(todA).toBeVisible();
-    await expect(todA.getByText("Your turn to give")).toBeVisible();
+    await expect(
+      todA.getByText("Your turn to choose", { exact: true }),
+    ).toBeVisible();
 
     // Ending is explicit and both people see the same result.
     await todB.getByRole("button", { name: "Close", exact: true }).click();

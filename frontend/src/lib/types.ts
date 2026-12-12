@@ -175,7 +175,12 @@ export type GameStatus =
 export type TodTone = "cozy" | "playful" | "bold";
 export type TodFormat = "custom" | "curated";
 export type TodMode = "truth" | "dare";
-export type TodPhase = "mode_vote" | "giving" | "answering" | "complete";
+export type TodPhase =
+  | "mode_vote"
+  | "choosing"
+  | "giving"
+  | "answering"
+  | "complete";
 export type TodHistoryStatus = "answered" | "passed" | "timeout";
 export type TodModeReason = "agreed" | "first_vote" | "only_vote" | "default";
 

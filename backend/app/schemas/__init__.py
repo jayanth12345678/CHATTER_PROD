@@ -428,7 +428,7 @@ class VibeRatePayload(BaseModel):
 TodTone = Literal["cozy", "playful", "bold"]
 TodFormat = Literal["custom", "curated"]
 TodMode = Literal["truth", "dare"]
-TodPhase = Literal["mode_vote", "giving", "answering", "complete"]
+TodPhase = Literal["mode_vote", "choosing", "giving", "answering", "complete"]
 TodHistoryStatus = Literal["answered", "passed", "timeout"]
 TodModeReason = Literal["agreed", "first_vote", "only_vote", "default"]
 

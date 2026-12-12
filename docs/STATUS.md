@@ -26,7 +26,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Retention | ✅ | daily in-process sweep + CLI/dry run; matches/messages 30 days, reports 180, ended sessions 30, Spark 7 days |
 | Saved connections + streaks | ✅ v1 | private mutual keep, 3-link cap, online ring, UTC shared streak, report freeze/block sever |
 | Connect 4 | ✅ v1 | server-authoritative board, invite/accept/decline/move/leave, reconnect, turn timer, match-bound |
-| Truth or Dare | ✅ v2 | 5-second custom/curated vote, alternating giver/taker, in-panel Q&A, 72-card deck, auto-erase on end |
+| Truth or Dare | ✅ v2 | 5-second custom/curated vote, taker chooses truth/dare, alternating giver/taker prompts, in-panel Q&A, 72-card deck, auto-erase on end |
 | Moderation dashboard | ✅ v1 | internal Basic auth + CSRF, evidence snapshots, resolve/ban, audit trail, CLI fallback |
 | Turnstile bot check | ✅ | optional locally, mandatory in production; public site key via `/v1/config` |
 | Kill switches | ✅ | chat, matching, connections, games; safety actions never gated |
@@ -48,8 +48,8 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 ## Done this session — Truth or Dare v2
 
 **Goal:** turn the first in-chat game into a real giver/taker conversation:
-pick the format together, keep the whole Q&A inside the panel, and erase it
-automatically when the game ends.
+the taker picks truth or dare, the giver sees that choice and supplies the
+prompt, and the whole Q&A stays inside the panel until the game ends.
 
 **What shipped:**
 
@@ -58,8 +58,9 @@ automatically when the game ends.
   win immediately; a split is decided by the first voter; a lone vote wins at
   the deadline; no votes fall back to the curated deck. Clients make one safe
   `game.resolve` call at the deadline and the maintenance sweep is the fallback.
-- **Giver/taker rounds.** The guest gives first. The giver chooses truth or
-  dare, then picks a card or writes a 1–180 character prompt. The taker answers
+- **Giver/taker rounds.** The guest is the first taker, so the host gives the
+  opening prompt after the guest picks truth or dare. The giver sees that choice
+  and then picks a card or writes a 1–180 character prompt. The taker answers
   inside the panel (1–500 characters) or passes privately. Roles swap after
   every answer, pass or timeout; six rounds by default.
 - **The panel stays open.** Removing the old “answer in chat” step also removed
@@ -76,7 +77,8 @@ automatically when the game ends.
   card is text-only and none asks for photos, links, contact details or leaving
   the app.
 - **Events.** `game.vote`, `game.resolve`, `game.answer`; `game.done` removed.
-  `game.draw`, `game.choose`, `game.pass`, `game.nudge`, `game.leave` remain.
+  `game.draw` is taker-only during `choosing`; `game.choose` is giver-only during
+  `giving`. `game.pass`, `game.nudge`, `game.leave` remain.
   `docs/PROTOCOL.md` is the contract.
 - **Env.** Added `TRUTH_OR_DARE_MODE_VOTE_SECONDS=5` and
   `TRUTH_OR_DARE_ANSWER_MAX_CHARS=500`; existing round/choose/answer/custom/
@@ -86,11 +88,12 @@ automatically when the game ends.
 **Verified locally (2026-12-12):**
 
 - `ruff check app tests scripts` clean.
-- Full backend suite: **154 passed in 123 s** against real Postgres `5434` +
-  Redis `6380` (34 pure rules tests, 11 realtime Truth or Dare tests).
+- Full backend suite: **156 passed in 129 s** against real Postgres `5434` +
+  Redis `6380` (35 pure rules tests, 12 realtime Truth or Dare tests).
 - `npm run build` passes.
-- Playwright two-browser E2E: **1 passed (16.3 s)** covering mode vote, curated
-  cards, in-panel answer, role swap, panel persistence, report and end.
+- Playwright two-browser E2E: **1 passed (17.2 s)** covering mode vote, the
+  guest's truth choice, curated cards for the host, in-panel answer, role swap,
+  panel persistence, report and end.
 - The E2E API uses a 15-second vote window; the 5-second default is proven by
   the rules and realtime tests.
 
