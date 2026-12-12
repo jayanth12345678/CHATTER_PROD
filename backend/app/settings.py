@@ -106,12 +106,15 @@ class Settings(BaseSettings):
     game_move_rate_window_seconds: int = 60
 
     # Truth or Dare. Six alternating rounds keeps both people active without
-    # turning the chat into a second screen. An expired round auto-passes; the
-    # sweep interval is configurable so integration tests can prove it.
+    # turning the chat into a second screen. The guest's accept opens a short
+    # format vote; an expired round auto-passes so a game can never freeze the
+    # chat. The sweep interval is configurable so tests can prove it.
     truth_or_dare_rounds: int = Field(default=6, ge=1, le=12)
+    truth_or_dare_mode_vote_seconds: int = Field(default=5, ge=3, le=30)
     truth_or_dare_choose_seconds: int = Field(default=180, ge=30, le=900)
     truth_or_dare_answer_seconds: int = Field(default=300, ge=60, le=1800)
     truth_or_dare_custom_max_chars: int = Field(default=180, ge=40, le=300)
+    truth_or_dare_answer_max_chars: int = Field(default=500, ge=80, le=800)
     truth_or_dare_nudge_cooldown_seconds: int = Field(default=30, ge=5, le=300)
     maintenance_interval_seconds: int = Field(default=60, ge=1, le=300)
 

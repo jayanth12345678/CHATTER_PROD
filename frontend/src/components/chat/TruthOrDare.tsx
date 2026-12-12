@@ -1,22 +1,29 @@
 import {
-  ArrowRight,
   Check,
   Dices,
   Flame,
   HeartHandshake,
   HelpCircle,
   Laugh,
+  Lock,
   Moon,
   RefreshCw,
   Send,
   Sparkles,
   X,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import type {
   GameNudge,
   GameResultPayload,
   GameView,
+  TodFormat,
   TodHistory,
   TodMode,
   TodTone,
@@ -55,28 +62,32 @@ export const TOD_TONES: Array<{
   },
 ];
 
-const MODE_COPY: Record<TodTone, Record<TodMode, string>> = {
-  cozy: {
-    truth: "A warm question. Answer honestly, at your own pace.",
-    dare: "A small, gentle thing to do right here in the chat.",
+const FORMAT_COPY: Record<
+  TodFormat,
+  { label: string; kicker: string; text: string; icon: typeof Dices }
+> = {
+  curated: {
+    label: "Curated deck",
+    kicker: "Programmed",
+    text: "Three tone-matched cards are dealt each round. No writing needed.",
+    icon: Dices,
   },
-  playful: {
-    truth: "A nosy little question. Keep it light.",
-    dare: "A tiny performance. Embarrassing is the point.",
-  },
-  bold: {
-    truth: "A braver question. Share only what feels right.",
-    dare: "A flirty line or honest compliment. Keep it kind.",
+  custom: {
+    label: "Write your own",
+    kicker: "Customized",
+    text: "The giver writes a short prompt for the taker every round.",
+    icon: Send,
   },
 };
 
 const HISTORY_LABEL: Record<TodHistory["status"], string> = {
-  done: "Answered",
+  answered: "Answered",
   passed: "Passed",
   timeout: "Time ran out",
 };
 
 const MAX_CUSTOM_CHARS = 180;
+const MAX_ANSWER_CHARS = 500;
 const NUDGE_COOLDOWN_SECONDS = 30;
 
 export interface TodChoice {
@@ -99,10 +110,6 @@ function otherName(name: string, fallback = "They"): string {
 
 function clampRound(tod: TruthOrDareView): number {
   return Math.min(Math.max(tod.round, 1), tod.max_rounds);
-}
-
-function toneInviteLine(tone: TodTone): string {
-  return TOD_TONES.find((item) => item.id === tone)?.hint ?? "A little of everything";
 }
 
 export function TodToneDialog({
@@ -130,7 +137,8 @@ export function TodToneDialog({
       footer={
         <>
           <span className="modal-foot-note">
-            {partnerName} gets the first choice. Passing is always okay.
+            After you send it, {partnerName} can accept and you both get five
+            seconds to pick the format.
           </span>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
             Not now
@@ -147,7 +155,7 @@ export function TodToneDialog({
       }
     >
       <p className="tod-launch-lede">
-        Three decks, one conversation. Pick the temperature and the cards stay
+        Three moods, one conversation. Pick the temperature and keep every card
         inside this chat.
       </p>
 
@@ -191,7 +199,7 @@ export function TodToneDialog({
       ) : null}
 
       <p className="tod-safety-line">
-        Curated prompts by default, with room for a short prompt of your own. No
+        Curated is the default, with a written option if you both choose it. No
         photos, links, or contact details, and no dares that ask you to leave the
         chat. Passing any round is always okay.
       </p>
@@ -311,7 +319,9 @@ function FaceDownCards({
         <strong>{otherName(partnerName)}</strong>{" "}
         {choosing
           ? "is choosing truth or dare…"
-          : `is picking a ${mode ?? "card"}…`}
+          : mode
+            ? `is writing a ${mode}…`
+            : "is choosing the format…"}
       </p>
       <span className="tod-facedown-note">No peeking. It stays a surprise.</span>
     </div>
@@ -330,34 +340,49 @@ function HistoryList({
   if (history.length === 0) return null;
   return (
     <div className="tod-history">
-      <span className="tod-section-label">How it went</span>
+      <span className="tod-section-label">The transcript</span>
       <ol>
-        {history.map((entry, index) => (
-          <li key={`${entry.round}-${index}`} className="tod-history-row">
-            <span className="tod-history-round mono">
-              {String(entry.round).padStart(2, "0")}
-            </span>
-            <span className="tod-history-body">
-              <span className="tod-history-meta">
-                {entry.mode ? <ModeBadge mode={entry.mode} /> : null}
-                <span className={`tod-history-status is-${entry.status}`}>
-                  {HISTORY_LABEL[entry.status]}
-                </span>
-                <span className="tod-history-actor">
-                  {entry.status === "timeout"
-                    ? "the timer moved it on"
-                    : entry.actor_session_id === selfId
-                      ? "you"
-                      : partnerName}
-                </span>
+        {history.map((entry, index) => {
+          const giver =
+            entry.giver_session_id === selfId ? "You" : partnerName;
+          return (
+            <li key={`${entry.round}-${index}`} className="tod-history-row">
+              <span className="tod-history-round mono">
+                {String(entry.round).padStart(2, "0")}
               </span>
-              <span className="tod-history-text">“{entry.text}”</span>
-            </span>
-          </li>
-        ))}
+              <span className="tod-history-body">
+                <span className="tod-history-meta">
+                  {entry.mode ? <ModeBadge mode={entry.mode} /> : null}
+                  <span className={`tod-history-status is-${entry.status}`}>
+                    {HISTORY_LABEL[entry.status]}
+                  </span>
+                  <span className="tod-history-actor">{giver} gave</span>
+                </span>
+                {entry.prompt_text ? (
+                  <span className="tod-history-text">“{entry.prompt_text}”</span>
+                ) : (
+                  <span className="tod-history-text is-empty">
+                    No prompt was sent before the timer.
+                  </span>
+                )}
+                {entry.status === "answered" && entry.answer_text ? (
+                  <span className="tod-history-answer">
+                    {entry.giver_session_id === selfId ? partnerName : "You"}:{" "}
+                    “{entry.answer_text}”
+                  </span>
+                ) : entry.status === "passed" ? (
+                  <span className="tod-history-answer is-empty">
+                    Passed privately. Nothing was posted.
+                  </span>
+                ) : null}
+              </span>
+            </li>
+          );
+        })}
       </ol>
       <p className="tod-history-foot">
-        Every round is a little more conversation with {partnerName}.
+        This transcript lives only while the game is open. It is erased when the
+        game ends.
       </p>
     </div>
   );
@@ -374,9 +399,9 @@ function resultCopy(
   if (game.status === "abandoned") {
     switch (result?.reason) {
       case "left":
-        return "The game closed, but the conversation is still here.";
+        return "The game closed and its prompts were erased. The conversation is still here.";
       case "timeout":
-        return "The game timed out. Nothing was lost.";
+        return "The game timed out and its prompts were erased. Nothing was lost.";
       case "expired":
         return "The invite expired before anyone accepted.";
       case "error":
@@ -396,16 +421,17 @@ export function TruthOrDareDialog({
   partnerName,
   error,
   nudge,
+  onVoteFormat,
+  onResolveVote,
   onDraw,
   onChoose,
-  onDone,
+  onAnswer,
   onPass,
   onAccept,
   onDecline,
   onLeave,
   onNudge,
   onPlayAgain,
-  onAnswerInChat,
   onClose,
 }: {
   open: boolean;
@@ -415,31 +441,82 @@ export function TruthOrDareDialog({
   partnerName: string;
   error: string | null;
   nudge: GameNudge | null;
+  onVoteFormat: (gameId: string, format: TodFormat) => boolean;
+  onResolveVote: (gameId: string) => boolean;
   onDraw: (gameId: string, mode: TodMode) => boolean;
   onChoose: (gameId: string, choice: TodChoice) => boolean;
-  onDone: (gameId: string) => boolean;
+  onAnswer: (gameId: string, text: string) => boolean;
   onPass: (gameId: string) => boolean;
   onAccept: (gameId: string) => boolean;
   onDecline: (gameId: string) => boolean;
   onLeave: (gameId: string) => boolean;
   onNudge: (gameId: string) => boolean;
   onPlayAgain: (tone: TodTone) => boolean;
-  onAnswerInChat: () => void;
   onClose: () => void;
 }) {
   const tod = game?.game === "truth_or_dare" ? game.truth_or_dare ?? null : null;
-  const [customOpen, setCustomOpen] = useState(false);
   const [customText, setCustomText] = useState("");
+  const [answerText, setAnswerText] = useState("");
   const [pending, setPending] = useState<string | null>(null);
+  // The parent passes a fresh callback every render, so hold the latest one in
+  // a ref. Otherwise ordinary re-renders would keep resetting the vote timer.
+  const resolveVoteRef = useRef(onResolveVote);
 
   useEffect(() => {
-    setCustomOpen(false);
+    resolveVoteRef.current = onResolveVote;
+  }, [onResolveVote]);
+
+  useEffect(() => {
     setCustomText("");
-  }, [tod?.round, tod?.mode, tod?.phase, game?.game_id]);
+    setAnswerText("");
+  }, [game?.game_id, tod?.round, tod?.round_mode, tod?.phase]);
+
+  useEffect(() => {
+    setAnswerText("");
+  }, [tod?.prompt?.id]);
 
   useEffect(() => {
     setPending(null);
-  }, [tod?.phase, tod?.round, tod?.options, game?.status, error]);
+  }, [
+    tod?.phase,
+    tod?.round,
+    tod?.round_mode,
+    tod?.options,
+    tod?.votes,
+    game?.status,
+    error,
+  ]);
+
+  // A frame that never reaches the server must not leave a control spinning.
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setPending(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+
+  // The server owns the five-second vote deadline, but the maintenance sweep
+  // only runs once a minute. A single safe call at the deadline keeps both
+  // clients moving; the server ignores it if the deadline has not passed.
+  useEffect(() => {
+    if (
+      !game ||
+      game.status !== "active" ||
+      tod?.phase !== "mode_vote" ||
+      !game.turn_deadline_at
+    ) {
+      return;
+    }
+    const gameId = game.game_id;
+    const delay = Math.max(
+      0,
+      new Date(game.turn_deadline_at).getTime() - Date.now(),
+    );
+    const timer = window.setTimeout(
+      () => resolveVoteRef.current(gameId),
+      delay + 250,
+    );
+    return () => window.clearTimeout(timer);
+  }, [game?.game_id, game?.status, game?.turn_deadline_at, tod?.phase]);
 
   if (!open || !game) return null;
 
@@ -448,14 +525,13 @@ export function TruthOrDareDialog({
   const isHost = game.host_session_id === selfId;
   const finished =
     status === "completed" || status === "declined" || status === "abandoned";
-  const myRole =
-    tod?.chooser_session_id === selfId
-      ? "chooser"
-      : tod?.responder_session_id === selfId
-        ? "responder"
-        : null;
+  const isGiver = tod?.giver_session_id === selfId;
+  const isTaker = tod?.taker_session_id === selfId;
   const receivedNudge =
     nudge?.gameId === game.game_id && nudge.bySessionId !== selfId;
+  const myVote = tod?.votes.find((vote) => vote.session_id === selfId) ?? null;
+  const theirVote =
+    tod?.votes.find((vote) => vote.session_id !== selfId) ?? null;
 
   const run = (label: string, action: () => boolean) => {
     if (pending) return false;
@@ -494,7 +570,7 @@ export function TruthOrDareDialog({
     ) : (
       <>
         <span className="modal-foot-note">
-          {todToneLabel(tod.tone)} · {tod.max_rounds} rounds · you choose first
+          {todToneLabel(tod.tone)} · {tod.max_rounds} rounds · you give first
         </span>
         <button
           type="button"
@@ -539,16 +615,19 @@ export function TruthOrDareDialog({
     footer = (
       <>
         <span className="modal-foot-note">
-          Passing is always allowed. Report and block stay in the chat menu.
+          Report and block stay in the chat menu. Ending the game is always
+          allowed.
         </span>
         <button
           type="button"
           className="btn btn-ghost btn-sm"
+          disabled={Boolean(pending)}
           onClick={() => {
             if (onLeave(game.game_id)) onClose();
           }}
         >
-          Leave game
+          <X size={14} aria-hidden />
+          End game
         </button>
         <button type="button" className="btn btn-sm" onClick={onClose}>
           Close
@@ -576,8 +655,8 @@ export function TruthOrDareDialog({
         </h3>
         <p>
           {isHost
-            ? `You picked a ${todToneLabel(tod.tone).toLowerCase()} deck. ${partnerName} gets the first choice once they accept.`
-            : `${partnerName} picked a ${todToneLabel(tod.tone).toLowerCase()} deck. You get the first choice — truth or dare.`}
+            ? `You picked a ${todToneLabel(tod.tone).toLowerCase()} deck. Once ${partnerName} accepts, you both get five seconds to choose the format.`
+            : `${partnerName} picked a ${todToneLabel(tod.tone).toLowerCase()} deck. You vote on the format first, then you give the opening truth or dare.`}
         </p>
         <div className="tod-invite-facts">
           <span>
@@ -593,7 +672,9 @@ export function TruthOrDareDialog({
             Pass any time
           </span>
         </div>
-        <p className="tod-invite-note">{toneInviteLine(tod.tone)}.</p>
+        <p className="tod-invite-note">
+          Curated deck or your own prompts, decided together.
+        </p>
       </div>
     );
   } else if (status === "declined" || status === "abandoned") {
@@ -624,17 +705,31 @@ export function TruthOrDareDialog({
             </h3>
             <p>
               {tod.passes > 0
-                ? `${tod.passes} passed without penalty. `
+                ? `${tod.passes} passed or timed out without penalty. `
                 : "Nobody passed. "}
-              No score, no winner — just a better conversation.
+              {tod.format === "custom" ? "Your written prompts and answers" : "The prompts and answers"}{" "}
+              were erased when the game ended.
             </p>
           </div>
         </div>
-        <HistoryList
-          history={tod.history}
-          selfId={selfId}
-          partnerName={partnerName}
-        />
+        <div className="tod-recap-grid">
+          <span className="tod-recap-card">
+            <strong>{tod.completed_rounds}</strong>
+            <span>answered</span>
+          </span>
+          <span className="tod-recap-card">
+            <strong>{tod.passes}</strong>
+            <span>passed</span>
+          </span>
+          <span className="tod-recap-card">
+            <strong>{tod.max_rounds}</strong>
+            <span>rounds</span>
+          </span>
+        </div>
+        <p className="tod-history-foot">
+          Counts only. No transcript, prompts, answers, rating change, or Spark
+          is kept from this game.
+        </p>
       </div>
     );
   } else {
@@ -650,7 +745,10 @@ export function TruthOrDareDialog({
           </span>
           <TodProgress tod={tod} />
           {status === "active" ? (
-            <GameClock deadline={game.turn_deadline_at} />
+            <GameClock
+              deadline={game.turn_deadline_at}
+              urgentBelow={tod.phase === "mode_vote" ? 5 : 20}
+            />
           ) : null}
         </div>
 
@@ -667,103 +765,86 @@ export function TruthOrDareDialog({
           </p>
         ) : null}
 
-        {tod.phase === "choosing" ? (
-          myRole === "chooser" ? (
-            <section className="tod-phase">
-              <div className="tod-phase-head">
-                <span className="tod-section-label">Your move</span>
-                <h3>Truth or dare?</h3>
-                <p>
-                  Pick a lane. The server deals three cards from the{" "}
-                  {todToneLabel(tod.tone).toLowerCase()} deck.
-                </p>
-              </div>
-              <div className="tod-choice-grid">
-                <button
-                  type="button"
-                  className="tod-choice is-truth"
-                  disabled={Boolean(pending)}
-                  onClick={() => run("truth", () => onDraw(game.game_id, "truth"))}
-                >
-                  <span className="tod-choice-glyph" aria-hidden>
-                    T
-                  </span>
-                  <span className="tod-choice-copy">
-                    <span className="tod-choice-kicker mono">Truth</span>
-                    <span className="tod-choice-title">Ask me anything</span>
-                    <span className="tod-choice-text">
-                      {MODE_COPY[tod.tone].truth}
-                    </span>
-                  </span>
-                  <ArrowRight size={16} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className="tod-choice is-dare"
-                  disabled={Boolean(pending)}
-                  onClick={() => run("dare", () => onDraw(game.game_id, "dare"))}
-                >
-                  <span className="tod-choice-glyph" aria-hidden>
-                    D
-                  </span>
-                  <span className="tod-choice-copy">
-                    <span className="tod-choice-kicker mono">Dare</span>
-                    <span className="tod-choice-title">Make it interesting</span>
-                    <span className="tod-choice-text">
-                      {MODE_COPY[tod.tone].dare}
-                    </span>
-                  </span>
-                  <ArrowRight size={16} aria-hidden />
-                </button>
-              </div>
-              <p className="tod-tip">
-                Tip: a dare here is always something you can do from the chat.
-                Nothing requires a photo, a call, or leaving the app.
+        {tod.phase === "mode_vote" ? (
+          <section className="tod-phase">
+            <div className="tod-phase-head">
+              <span className="tod-section-label">Five-second vote</span>
+              <h3>How should this game play?</h3>
+              <p>
+                You both pick once. Matching votes win. A split goes to whoever
+                voted first, and no votes fall back to the curated deck.
               </p>
-            </section>
-          ) : (
-            <section className="tod-phase tod-phase-wait">
-              <div className="tod-phase-head">
-                <span className="tod-section-label">Their move</span>
-                <h3>{partnerName} is choosing</h3>
-                <p>Truth or dare. You'll see the cards as soon as they pick.</p>
-              </div>
-              <FaceDownCards mode={null} partnerName={partnerName} choosing />
-              <div className="tod-wait-actions">
-                <NudgeButton
-                  partnerName={partnerName}
-                  disabled={Boolean(pending)}
-                  onNudge={() => run("nudge", () => onNudge(game.game_id))}
-                />
-              </div>
-            </section>
-          )
+            </div>
+
+            <div className="tod-vote-grid" role="group" aria-label="Game format">
+              {(Object.keys(FORMAT_COPY) as TodFormat[]).map((format) => {
+                const copy = FORMAT_COPY[format];
+                const Icon = copy.icon;
+                const selected = myVote?.format === format;
+                return (
+                  <button
+                    key={format}
+                    type="button"
+                    className={`tod-vote-card${selected ? " is-selected" : ""}`}
+                    aria-pressed={selected}
+                    disabled={Boolean(myVote) || Boolean(pending)}
+                    onClick={() =>
+                      run(`vote-${format}`, () => onVoteFormat(game.game_id, format))
+                    }
+                  >
+                    <span className="tod-vote-icon">
+                      <Icon size={18} aria-hidden />
+                    </span>
+                    <span className="tod-vote-kicker mono">{copy.kicker}</span>
+                    <strong>{copy.label}</strong>
+                    <span className="tod-vote-copy">{copy.text}</span>
+                    <span className="tod-vote-check" aria-hidden>
+                      {selected ? <Check size={14} /> : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="tod-vote-status" aria-live="polite">
+              <span className={myVote ? "is-in" : ""}>
+                <Lock size={12} aria-hidden />
+                You: {myVote ? FORMAT_COPY[myVote.format].label : "waiting"}
+              </span>
+              <span className={theirVote ? "is-in" : ""}>
+                {partnerName}:{" "}
+                {theirVote ? FORMAT_COPY[theirVote.format].label : "waiting"}
+              </span>
+            </div>
+
+            <p className="tod-tip">
+              Curated keeps the writing pressure off. Custom means the giver
+              writes every prompt. Either way, answers stay in this panel.
+            </p>
+          </section>
         ) : null}
 
-        {tod.phase === "picking" ? (
-          myRole === "chooser" ? (
+        {tod.phase === "giving" ? (
+          isGiver ? (
             <section className="tod-phase">
               <div className="tod-phase-head">
-                <span className="tod-section-label">The table</span>
+                <span className="tod-section-label">Your turn to give</span>
                 <h3>
-                  Pick a {tod.mode === "dare" ? "dare" : "truth"} card
+                  Ask {partnerName} a truth or give them a dare
                 </h3>
                 <p>
-                  Switch decks any time. Three cards are dealt; only the one you
-                  lock in is shared.
+                  {tod.format === "curated"
+                    ? "Pick a lane. The server deals three cards from the deck, and only the card you send is shared."
+                    : "Pick a lane, then write a short prompt. Your words stay inside this panel and are erased at the end."}
                 </p>
               </div>
 
-              <div
-                className="tod-mode-switch"
-                role="group"
-                aria-label="Card type"
-              >
+              <div className="tod-mode-switch" role="group" aria-label="Prompt type">
                 <button
                   type="button"
-                  aria-pressed={tod.mode === "truth"}
+                  aria-pressed={tod.round_mode === "truth"}
                   className={`tod-mode-tab is-truth${
-                    tod.mode === "truth" ? " is-active" : ""
+                    tod.round_mode === "truth" ? " is-active" : ""
                   }`}
                   disabled={Boolean(pending)}
                   onClick={() => run("truth", () => onDraw(game.game_id, "truth"))}
@@ -773,9 +854,9 @@ export function TruthOrDareDialog({
                 </button>
                 <button
                   type="button"
-                  aria-pressed={tod.mode === "dare"}
+                  aria-pressed={tod.round_mode === "dare"}
                   className={`tod-mode-tab is-dare${
-                    tod.mode === "dare" ? " is-active" : ""
+                    tod.round_mode === "dare" ? " is-active" : ""
                   }`}
                   disabled={Boolean(pending)}
                   onClick={() => run("dare", () => onDraw(game.game_id, "dare"))}
@@ -785,109 +866,105 @@ export function TruthOrDareDialog({
                 </button>
               </div>
 
-              <div className="tod-option-list">
-                {tod.options.map((option, index) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    className="tod-option"
-                    disabled={Boolean(pending)}
-                    onClick={() =>
-                      run(`choose-${option.id}`, () =>
-                        onChoose(game.game_id, { promptId: option.id }),
-                      )
-                    }
-                  >
-                    <span className="tod-option-index mono">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                    <span className="tod-option-text">{option.text}</span>
-                    <span className="tod-option-pick">
-                      <Check size={14} aria-hidden />
-                    </span>
-                  </button>
-                ))}
-              </div>
+              {tod.round_mode === null ? (
+                <p className="tod-tip">
+                  Choose truth or dare to open the{" "}
+                  {tod.format === "curated" ? "deck" : "writing box"}.
+                </p>
+              ) : null}
 
-              <div className="tod-custom">
-                {!customOpen ? (
-                  <button
-                    type="button"
-                    className="tod-custom-toggle"
-                    onClick={() => setCustomOpen(true)}
-                  >
-                    <Send size={13} aria-hidden />
-                    Or write your own prompt
-                  </button>
-                ) : (
-                  <div className="tod-custom-form">
-                    <label htmlFor="tod-custom-prompt">
-                      Your own {tod.mode === "dare" ? "dare" : "truth"}
-                    </label>
-                    <textarea
-                      id="tod-custom-prompt"
-                      rows={3}
-                      maxLength={MAX_CUSTOM_CHARS}
-                      value={customText}
-                      placeholder={
-                        tod.mode === "dare"
-                          ? `Something ${partnerName} can do right here in chat…`
-                          : `A question you'd actually like to ask…`
+              {tod.format === "curated" && tod.options.length > 0 ? (
+                <div className="tod-option-list">
+                  {tod.options.map((option, index) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className="tod-option"
+                      disabled={Boolean(pending)}
+                      onClick={() =>
+                        run(`choose-${option.id}`, () =>
+                          onChoose(game.game_id, { promptId: option.id }),
+                        )
                       }
-                      onChange={(event) => setCustomText(event.target.value)}
-                    />
-                    <div className="tod-custom-actions">
-                      <span className="tod-custom-count mono">
-                        {customText.length}/{MAX_CUSTOM_CHARS}
+                    >
+                      <span className="tod-option-index mono">
+                        {String(index + 1).padStart(2, "0")}
                       </span>
-                      <button
-                        type="button"
-                        className="text-button"
-                        onClick={() => {
-                          setCustomOpen(false);
-                          setCustomText("");
-                        }}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={!customText.trim() || Boolean(pending)}
-                        onClick={() =>
-                          run("custom", () =>
-                            onChoose(game.game_id, {
-                              customText: customText.trim(),
-                            }),
-                          )
-                        }
-                      >
-                        Use my prompt
-                      </button>
-                    </div>
-                    <p className="tod-custom-note">
-                      Keep it kind and inside the chat — no links, handles, or
-                      contact details.
-                    </p>
+                      <span className="tod-option-text">{option.text}</span>
+                      <span className="tod-option-pick">
+                        <Check size={14} aria-hidden />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              {tod.format === "custom" && tod.round_mode ? (
+                <div className="tod-custom-form">
+                  <label htmlFor="tod-custom-prompt">
+                    Your {tod.round_mode === "dare" ? "dare" : "truth"} for{" "}
+                    {partnerName}
+                  </label>
+                  <textarea
+                    id="tod-custom-prompt"
+                    rows={3}
+                    maxLength={MAX_CUSTOM_CHARS}
+                    value={customText}
+                    placeholder={
+                      tod.round_mode === "dare"
+                        ? `Something ${partnerName} can do right here in chat…`
+                        : `A question you'd actually like to ask…`
+                    }
+                    onChange={(event) => setCustomText(event.target.value)}
+                  />
+                  <div className="tod-custom-actions">
+                    <span className="tod-custom-count mono">
+                      {customText.length}/{MAX_CUSTOM_CHARS}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={!customText.trim() || Boolean(pending)}
+                      onClick={() =>
+                        run("custom", () =>
+                          onChoose(game.game_id, { customText: customText.trim() }),
+                        )
+                      }
+                    >
+                      <Send size={14} aria-hidden />
+                      Send prompt
+                    </button>
                   </div>
-                )}
-              </div>
+                  <p className="tod-custom-note">
+                    Keep it kind and inside the chat — no links, handles, or
+                    contact details.
+                  </p>
+                </div>
+              ) : null}
             </section>
           ) : (
             <section className="tod-phase tod-phase-wait">
               <div className="tod-phase-head">
-                <span className="tod-section-label">The table</span>
-                <h3>{partnerName} is picking</h3>
+                <span className="tod-section-label">Their move</span>
+                <h3>{partnerName} is giving</h3>
                 <p>
-                  {tod.mode === "dare" ? "A dare" : "A truth"} is about to land.
+                  They are picking truth or dare and{" "}
+                  {tod.format === "curated"
+                    ? "choosing a card."
+                    : "writing a prompt."}{" "}
+                  It lands here, not in the chat.
                 </p>
               </div>
-              <FaceDownCards mode={tod.mode} partnerName={partnerName} />
+              <FaceDownCards
+                mode={tod.round_mode}
+                partnerName={partnerName}
+                choosing={tod.round_mode === null}
+              />
               <div className="tod-wait-actions">
                 <NudgeButton
                   partnerName={partnerName}
                   disabled={Boolean(pending)}
-                  onNudge={() => run("nudge", () => onNudge(game.game_id))}
+                  onNudge={() => onNudge(game.game_id)}
                 />
               </div>
             </section>
@@ -898,17 +975,17 @@ export function TruthOrDareDialog({
           <section className="tod-phase">
             <div className="tod-phase-head">
               <span className="tod-section-label">
-                {myRole === "responder" ? "Your turn" : "Their turn"}
+                {isTaker ? "Your turn" : "Their turn"}
               </span>
               <h3>
-                {myRole === "responder"
-                  ? "Answer in the chat"
+                {isTaker
+                  ? "Answer here, in the panel"
                   : `${partnerName} is answering`}
               </h3>
               <p>
-                {myRole === "responder"
-                  ? "Type your answer in the conversation below. Then come back and mark it done — or pass, no questions asked."
-                  : "The answer lands in the conversation, not in this panel. Jump back in whenever you like."}
+                {isTaker
+                  ? "Type your answer below. Nothing is posted to the conversation, and the round closes when you send it."
+                  : "The answer stays in this panel. The chat underneath is untouched."}
               </p>
             </div>
 
@@ -925,59 +1002,71 @@ export function TruthOrDareDialog({
               </span>
             </div>
 
-            {myRole === "responder" ? (
-              <div className="tod-answer-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={onAnswerInChat}
-                >
-                  <Send size={15} aria-hidden />
-                  Answer in chat
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={Boolean(pending)}
-                  onClick={() => run("done", () => onDone(game.game_id))}
-                >
-                  <Check size={14} aria-hidden />
-                  Mark done
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={Boolean(pending)}
-                  onClick={() => run("pass", () => onPass(game.game_id))}
-                >
-                  Pass quietly
-                </button>
-              </div>
+            {isTaker ? (
+              <form
+                className="tod-answer-form"
+                onSubmit={(event: FormEvent) => {
+                  event.preventDefault();
+                  if (!answerText.trim() || pending) return;
+                  run("answer", () => onAnswer(game.game_id, answerText.trim()));
+                }}
+              >
+                <label htmlFor="tod-answer">Your answer</label>
+                <textarea
+                  id="tod-answer"
+                  rows={4}
+                  maxLength={MAX_ANSWER_CHARS}
+                  value={answerText}
+                  placeholder={`Answer ${partnerName} here…`}
+                  onChange={(event) => setAnswerText(event.target.value)}
+                />
+                <div className="tod-custom-actions">
+                  <span className="tod-custom-count mono">
+                    {answerText.length}/{MAX_ANSWER_CHARS}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={Boolean(pending)}
+                    onClick={() => run("pass", () => onPass(game.game_id))}
+                  >
+                    Pass quietly
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={!answerText.trim() || Boolean(pending)}
+                  >
+                    <Send size={14} aria-hidden />
+                    Send answer
+                  </button>
+                </div>
+                <p className="tod-custom-note">
+                  No links, handles, or contact details. Pass is private and
+                  penalty-free.
+                </p>
+              </form>
             ) : (
               <div className="tod-wait-actions">
                 <NudgeButton
                   partnerName={partnerName}
                   disabled={Boolean(pending)}
-                  onNudge={() => run("nudge", () => onNudge(game.game_id))}
+                  onNudge={() => onNudge(game.game_id)}
                 />
               </div>
             )}
-
-            <div className="tod-answer-foot">
-              <span>
-                <Check size={12} aria-hidden /> “Done” closes the round and hands
-                the deck back.
-              </span>
-              <span>
-                <X size={12} aria-hidden /> “Pass” is private and penalty-free.
-              </span>
-            </div>
           </section>
         ) : null}
 
+        <HistoryList
+          history={tod.history}
+          selfId={selfId}
+          partnerName={partnerName}
+        />
+
         <p className="tod-footnote">
           <Dices size={12} aria-hidden />
-          Both people take turns asking. Rounds auto-close if they run long.
+          Both people take turns giving. Rounds auto-close if they run long.
         </p>
       </div>
     );

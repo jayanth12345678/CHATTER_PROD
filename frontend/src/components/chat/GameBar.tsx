@@ -1,14 +1,8 @@
-import {
-  Check,
-  Flame,
-  Gamepad2,
-  HelpCircle,
-  MessageCircle,
-  Sparkles,
-} from "lucide-react";
+import { Flame, Gamepad2, HelpCircle, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { GameNudge, GameView, TodMode } from "../../lib/types";
 import { NudgeButton, todToneLabel } from "./TruthOrDare";
+import { GameClock } from "./GameClock";
 
 function modeIcon(mode: TodMode) {
   return mode === "truth" ? (
@@ -19,9 +13,10 @@ function modeIcon(mode: TodMode) {
 }
 
 /**
- * The quiet, always-available game strip above the messages. It never replaces
- * the composer: answering still happens in the real chat, and the full panel is
- * only opened on purpose.
+ * The quiet, always-available game strip above the messages. Truth or Dare
+ * never takes over the chat: the panel holds the vote, the prompt and the
+ * answer, while this strip keeps the current turn and an end button one tap
+ * away. Connect 4 keeps its existing board summary.
  */
 export function GameBar({
   game,
@@ -33,10 +28,7 @@ export function GameBar({
   onDecline,
   onLeave,
   onOpen,
-  onDone,
-  onPass,
   onNudge,
-  onAnswerInChat,
 }: {
   game: GameView | null;
   selfId: string | null;
@@ -47,17 +39,14 @@ export function GameBar({
   onDecline: (gameId: string) => void;
   onLeave: (gameId: string) => void;
   onOpen: () => void;
-  onDone: (gameId: string) => void;
-  onPass: (gameId: string) => void;
   onNudge: (gameId: string) => void;
-  onAnswerInChat: () => void;
 }) {
   const [pending, setPending] = useState<string | null>(null);
   const tod = game?.game === "truth_or_dare" ? game.truth_or_dare ?? null : null;
 
   useEffect(() => {
     setPending(null);
-  }, [game?.game_id, game?.status, tod?.phase, tod?.round, tod?.options, error]);
+  }, [game?.game_id, game?.status, tod?.phase, tod?.round, tod?.round_mode, error]);
 
   if (!game) return null;
 
@@ -186,26 +175,89 @@ export function GameBar({
     );
   }
 
-  const myRole =
-    tod.chooser_session_id === selfId
-      ? "chooser"
-      : tod.responder_session_id === selfId
-        ? "responder"
-        : null;
+  const isGiver = tod.giver_session_id === selfId;
+  const isTaker = tod.taker_session_id === selfId;
+  const roundLabel = `Round ${Math.min(tod.round, tod.max_rounds)} of ${tod.max_rounds}`;
+  const nudgeNote = receivedNudge ? (
+    <span className="game-bar-nudge"> · nudged you</span>
+  ) : null;
 
-  if (tod.phase === "answering" && tod.prompt) {
-    const answering = myRole === "responder";
+  if (tod.phase === "mode_vote") {
+    const myVote = tod.votes.find((vote) => vote.session_id === selfId)?.format;
     return (
-      <div
-        className={`game-invite is-active is-prompt${answering ? "" : " is-waiting"}`}
-        role="status"
-      >
-        {answering ? <MessageCircle size={15} aria-hidden /> : <Sparkles size={15} aria-hidden />}
+      <div className="game-invite is-active" role="status">
+        <Sparkles size={15} aria-hidden />
+        <span className="game-invite-copy">
+          Truth or Dare · format vote ·{" "}
+          {myVote ? "your vote is in" : "pick curated or custom"}
+          <span className="game-bar-nudge">
+            {" "}
+            · <GameClock deadline={game.turn_deadline_at} urgentBelow={5} />
+          </span>
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-primary btn-sm" onClick={onOpen}>
+            Vote now
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={Boolean(pending)}
+            onClick={() => act("leave", () => onLeave(game.game_id))}
+          >
+            End
+          </button>
+        </span>
+        {errorLine}
+      </div>
+    );
+  }
+
+  if (tod.phase === "giving" && tod.round_mode && isGiver) {
+    return (
+      <div className="game-invite is-active" role="status">
+        {modeIcon(tod.round_mode)}
         <span className="game-invite-copy">
           <span className="game-bar-kicker">
-            {answering ? "Your turn" : `${partnerName} is answering`} · Round{" "}
-            {Math.min(tod.round, tod.max_rounds)} of {tod.max_rounds}
-            {receivedNudge ? <span className="game-bar-nudge"> · nudged you</span> : null}
+            Your turn to give · {roundLabel}
+            {nudgeNote}
+          </span>
+          <span className={`game-bar-prompt is-${tod.round_mode}`}>
+            {tod.format === "curated"
+              ? "Pick one of three cards inside the panel."
+              : `Write a short ${tod.round_mode} for ${partnerName}.`}
+          </span>
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-primary btn-sm" onClick={onOpen}>
+            Give truth/dare
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={Boolean(pending)}
+            onClick={() => act("leave", () => onLeave(game.game_id))}
+          >
+            End
+          </button>
+        </span>
+        {errorLine}
+      </div>
+    );
+  }
+
+  if (tod.phase === "answering" && tod.prompt) {
+    return (
+      <div
+        className={`game-invite is-active is-prompt${isTaker ? "" : " is-waiting"}`}
+        role="status"
+      >
+        {modeIcon(tod.prompt.mode)}
+        <span className="game-invite-copy">
+          <span className="game-bar-kicker">
+            {isTaker ? "Your turn to answer" : `${partnerName} is answering`} ·{" "}
+            {roundLabel}
+            {nudgeNote}
           </span>
           <span className={`game-bar-prompt is-${tod.prompt.mode}`}>
             <span className="game-bar-mode">
@@ -216,33 +268,14 @@ export function GameBar({
           </span>
         </span>
         <span className="game-invite-actions">
-          {answering ? (
-            <>
-              <button
-                type="button"
-                className="text-button"
-                disabled={Boolean(pending)}
-                onClick={() => act("pass", () => onPass(game.game_id))}
-              >
-                Pass
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={Boolean(pending)}
-                onClick={() => act("done", () => onDone(game.game_id))}
-              >
-                <Check size={13} aria-hidden />
-                Done
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={onAnswerInChat}
-              >
-                Answer in chat
-              </button>
-            </>
+          {isTaker ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpen}
+            >
+              Answer in panel
+            </button>
           ) : (
             <NudgeButton
               partnerName={partnerName}
@@ -250,28 +283,34 @@ export function GameBar({
               onNudge={() => onNudge(game.game_id)}
             />
           )}
+          <button
+            type="button"
+            className="text-button"
+            disabled={Boolean(pending)}
+            onClick={() => act("leave", () => onLeave(game.game_id))}
+          >
+            End
+          </button>
         </span>
         {errorLine}
       </div>
     );
   }
 
-  const choosing = tod.phase === "choosing";
-  const theirTurn = myRole !== "chooser";
   return (
     <div className="game-invite is-active" role="status">
       <Sparkles size={15} aria-hidden />
       <span className="game-invite-copy">
-        Truth or Dare · {tone} ·{" "}
-        {theirTurn
-          ? `${partnerName} is ${choosing ? "choosing" : "picking"}`
-          : `your turn to ${choosing ? "choose" : "pick"}`}
-        {receivedNudge ? (
-          <span className="game-bar-nudge"> · nudged you</span>
-        ) : null}
+        Truth or Dare · {tone} · {roundLabel} ·{" "}
+        {isGiver
+          ? "your turn to give"
+          : isTaker
+            ? `${partnerName} is giving`
+            : "waiting"}
+        {nudgeNote}
       </span>
       <span className="game-invite-actions">
-        {theirTurn ? (
+        {isTaker || !isGiver ? (
           <NudgeButton
             partnerName={partnerName}
             disabled={Boolean(pending)}
@@ -279,7 +318,7 @@ export function GameBar({
           />
         ) : null}
         <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
-          Open
+          {isGiver ? "Give truth/dare" : "Open"}
         </button>
         <button
           type="button"
@@ -287,7 +326,7 @@ export function GameBar({
           disabled={Boolean(pending)}
           onClick={() => act("leave", () => onLeave(game.game_id))}
         >
-          Leave
+          End
         </button>
       </span>
       {errorLine}

@@ -173,9 +173,11 @@ export type GameStatus =
   | "abandoned";
 
 export type TodTone = "cozy" | "playful" | "bold";
+export type TodFormat = "custom" | "curated";
 export type TodMode = "truth" | "dare";
-export type TodPhase = "choosing" | "picking" | "answering" | "complete";
-export type TodHistoryStatus = "done" | "passed" | "timeout";
+export type TodPhase = "mode_vote" | "giving" | "answering" | "complete";
+export type TodHistoryStatus = "answered" | "passed" | "timeout";
+export type TodModeReason = "agreed" | "first_vote" | "only_vote" | "default";
 
 export interface TodOption {
   id: string;
@@ -190,13 +192,20 @@ export interface TodPrompt {
   source: "deck" | "custom";
 }
 
+export interface TodVote {
+  session_id: string;
+  format: TodFormat;
+}
+
 export interface TodHistory {
   round: number;
   mode: TodMode | null;
-  text: string;
-  source: "deck" | "custom";
+  prompt_text: string | null;
+  prompt_source: "deck" | "custom" | null;
+  answer_text: string | null;
   status: TodHistoryStatus;
-  actor_session_id: string | null;
+  giver_session_id: string | null;
+  taker_session_id: string | null;
 }
 
 export interface TruthOrDareView {
@@ -204,9 +213,12 @@ export interface TruthOrDareView {
   round: number;
   max_rounds: number;
   phase: TodPhase;
-  chooser_session_id: string | null;
-  responder_session_id: string | null;
-  mode: TodMode | null;
+  format: TodFormat | null;
+  votes: TodVote[];
+  mode_reason: TodModeReason | null;
+  giver_session_id: string | null;
+  taker_session_id: string | null;
+  round_mode: TodMode | null;
   options: TodOption[];
   prompt: TodPrompt | null;
   history: TodHistory[];

@@ -26,11 +26,13 @@ from app.realtime.envelope import decode
 from app.realtime.hub import PubSubHub
 from app.schemas import (
     PAYLOAD_MODELS,
+    GameAnswerPayload,
     GameChoosePayload,
     GameDrawPayload,
     GameIdPayload,
     GameInvitePayload,
     GameMovePayload,
+    GameVotePayload,
     HelloPayload,
     MessagePayload,
     RatedView,
@@ -389,6 +391,20 @@ async def _dispatch(
             await connection.send_ack(client_seq, event_type)
             return True
 
+        if event_type == "game.vote":
+            assert isinstance(payload, GameVotePayload)
+            async with get_session_factory()() as db:
+                await games.vote(db, session, payload.game_id, payload.format)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.resolve":
+            assert isinstance(payload, GameIdPayload)
+            async with get_session_factory()() as db:
+                await games.resolve_vote(db, session, payload.game_id)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
         if event_type == "game.draw":
             assert isinstance(payload, GameDrawPayload)
             async with get_session_factory()() as db:
@@ -409,15 +425,17 @@ async def _dispatch(
             await connection.send_ack(client_seq, event_type)
             return True
 
-        if event_type in {"game.done", "game.pass"}:
+        if event_type == "game.answer":
+            assert isinstance(payload, GameAnswerPayload)
+            async with get_session_factory()() as db:
+                await games.answer(db, session, payload.game_id, text=payload.text)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.pass":
             assert isinstance(payload, GameIdPayload)
             async with get_session_factory()() as db:
-                await games.finish_round(
-                    db,
-                    session,
-                    payload.game_id,
-                    status="done" if event_type == "game.done" else "passed",
-                )
+                await games.pass_round(db, session, payload.game_id)
             await connection.send_ack(client_seq, event_type)
             return True
 

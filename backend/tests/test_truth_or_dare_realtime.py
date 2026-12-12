@@ -1,8 +1,9 @@
-"""Truth or Dare inside a real match: two sockets, one authoritative round."""
+"""Truth or Dare inside a real match: two sockets, one authoritative game."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 
 import asyncpg
@@ -59,56 +60,113 @@ def collect(socket: Socket, required: set[str], *, limit: int = 15) -> list[dict
 
 
 def start_game(a: Socket, b: Socket, tone: str = "playful") -> dict:
+    """Invite, accept and return the `game.started` payload.
+
+    The game is in `mode_vote`, so the caller must vote promptly: the test
+    environment runs the maintenance sweep every second and the real deadline
+    is five seconds.
+    """
     a.send("game.invite", {"game": "truth_or_dare", "tone": tone})
     collect(a, {"ack", "game.invited"})
     invited = b.until("game.invited")["payload"]
     assert invited["status"] == "invited"
     assert invited["truth_or_dare"]["tone"] == tone
-    assert invited["truth_or_dare"]["chooser_session_id"] == b.hello["payload"]["session"]["id"]
+    assert invited["truth_or_dare"]["phase"] == "mode_vote"
+    assert invited["truth_or_dare"]["format"] is None
+    assert invited["truth_or_dare"]["giver_session_id"] == (
+        b.hello["payload"]["session"]["id"]
+    )
     b.send("game.accept", {"game_id": invited["game_id"]})
     collect(b, {"ack", "game.started"})
     started = a.until("game.started")["payload"]
+    assert started["truth_or_dare"]["phase"] == "mode_vote"
     return started
 
 
-def draw_and_choose(
-    actor: Socket, partner: Socket, game_id: str, mode: str = "truth"
+def vote_both(
+    first: Socket,
+    second: Socket,
+    game_id: str,
+    fmt: str,
+    *,
+    second_format: str | None = None,
 ) -> dict:
-    actor.send("game.draw", {"game_id": game_id, "mode": mode})
-    collect(actor, {"ack", "game.state"})
-    picking = partner.until("game.state")["payload"]
-    assert picking["truth_or_dare"]["phase"] == "picking"
-    options = picking["truth_or_dare"]["options"]
+    """Vote from both people and return the locked state from `first`."""
+    first.send("game.vote", {"game_id": game_id, "format": fmt})
+    collect(first, {"ack", "game.state"})
+    second.until("game.state")
+    second.send(
+        "game.vote",
+        {"game_id": game_id, "format": second_format or fmt},
+    )
+    collect(second, {"ack", "game.state"})
+    return first.until("game.state")["payload"]
+
+
+def give_curated(
+    giver: Socket, taker: Socket, game_id: str, mode: str = "truth"
+) -> tuple[dict, list[dict]]:
+    giver.send("game.draw", {"game_id": game_id, "mode": mode})
+    collect(giver, {"ack", "game.state"})
+    giving = taker.until("game.state")["payload"]
+    assert giving["truth_or_dare"]["phase"] == "giving"
+    assert giving["truth_or_dare"]["round_mode"] == mode
+    options = giving["truth_or_dare"]["options"]
     assert len(options) == 3
     assert all(option["mode"] == mode for option in options)
-    actor.send(
-        "game.choose",
-        {"game_id": game_id, "prompt_id": options[0]["id"]},
-    )
-    collect(actor, {"ack", "game.state"})
-    answering = partner.until("game.state")["payload"]
+    giver.send("game.choose", {"game_id": game_id, "prompt_id": options[0]["id"]})
+    collect(giver, {"ack", "game.state"})
+    answering = taker.until("game.state")["payload"]
     assert answering["truth_or_dare"]["phase"] == "answering"
     assert answering["truth_or_dare"]["prompt"]["text"] == options[0]["text"]
+    return answering, options
+
+
+def give_custom(
+    giver: Socket,
+    taker: Socket,
+    game_id: str,
+    *,
+    mode: str = "truth",
+    text: str = "What is a tiny thing that made you smile today?",
+) -> dict:
+    giver.send("game.draw", {"game_id": game_id, "mode": mode})
+    collect(giver, {"ack", "game.state"})
+    giving = taker.until("game.state")["payload"]
+    assert giving["truth_or_dare"]["options"] == []
+    giver.send("game.choose", {"game_id": game_id, "custom_text": text})
+    collect(giver, {"ack", "game.state"})
+    answering = taker.until("game.state")["payload"]
+    assert answering["truth_or_dare"]["prompt"] == {
+        "id": "custom",
+        "mode": mode,
+        "text": text,
+        "source": "custom",
+    }
     return answering
 
 
-def finish(
-    actor: Socket,
-    partner: Socket,
+def answer(
+    taker: Socket,
+    giver: Socket,
     game_id: str,
+    text: str,
     *,
-    event: str = "game.done",
     final: bool = False,
 ) -> dict:
-    actor.send(event, {"game_id": game_id})
+    taker.send("game.answer", {"game_id": game_id, "text": text})
     if final:
-        seen = collect(actor, {"ack", "game.state", "game.result"})
-        partner.until("game.result")
-        return next(
-            frame["payload"] for frame in seen if frame["type"] == "game.result"
-        )
-    collect(actor, {"ack", "game.state"})
-    return partner.until("game.state")["payload"]
+        seen = collect(taker, {"ack", "game.result"})
+        giver.until("game.result")
+        return next(frame["payload"] for frame in seen if frame["type"] == "game.result")
+    collect(taker, {"ack", "game.state"})
+    return giver.until("game.state")["payload"]
+
+
+def pass_round(taker: Socket, giver: Socket, game_id: str) -> dict:
+    taker.send("game.pass", {"game_id": game_id})
+    collect(taker, {"ack", "game.state"})
+    return giver.until("game.state")["payload"]
 
 
 async def fetchrow(query: str, *args):
@@ -126,9 +184,9 @@ async def fetchrow(query: str, *args):
         await connection.close()
 
 
-def test_truth_or_dare_full_rounds_and_chat_survives():
-    http_a, _ = make_session("TodA")
-    http_b, _ = make_session("TodB")
+def test_mode_vote_agreement_locks_the_format_and_guest_gives_first():
+    http_a, _ = make_session("TodVoteA")
+    http_b, _ = make_session("TodVoteB")
     a = b = None
     try:
         a = open_socket(http_a, "A")
@@ -139,77 +197,133 @@ def test_truth_or_dare_full_rounds_and_chat_survives():
         a_id = a.hello["payload"]["session"]["id"]
         b_id = b.hello["payload"]["session"]["id"]
 
-        # The host picked the tone, so the guest chooses first.
-        assert started["status"] == "active"
-        assert started["turn_session_id"] == b_id
-        assert started["truth_or_dare"]["chooser_session_id"] == b_id
-        assert started["truth_or_dare"]["responder_session_id"] == a_id
+        assert started["truth_or_dare"]["phase"] == "mode_vote"
+        assert started["truth_or_dare"]["giver_session_id"] == b_id
+        assert started["truth_or_dare"]["taker_session_id"] == a_id
+        assert started["turn_session_id"] is None
 
-        # The chooser draws; the partner sees three cards but not who will
-        # choose. The answer is due from the other person.
-        answering = draw_and_choose(b, a, game_id, "truth")
+        locked = vote_both(b, a, game_id, "custom")
+        tod = locked["truth_or_dare"]
+        assert tod["format"] == "custom"
+        assert tod["mode_reason"] == "agreed"
+        assert tod["phase"] == "giving"
+        assert tod["giver_session_id"] == b_id
+        assert tod["taker_session_id"] == a_id
+        assert {vote["format"] for vote in tod["votes"]} == {"custom"}
+        assert locked["turn_session_id"] == b_id
+    finally:
+        if a is not None:
+            a.close()
+        if b is not None:
+            b.close()
+        http_a.close()
+        http_b.close()
+
+
+def test_different_votes_are_decided_by_the_first_voter():
+    http_a, _ = make_session("TodSplitA")
+    http_b, _ = make_session("TodSplitB")
+    a = b = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        match_pair(a, b)
+        started = start_game(a, b)
+        game_id = started["game_id"]
+
+        # The guest votes custom first; the host's curated vote does not win.
+        locked = vote_both(b, a, game_id, "custom", second_format="curated")
+        tod = locked["truth_or_dare"]
+        assert tod["format"] == "custom"
+        assert tod["mode_reason"] == "first_vote"
+        assert tod["votes"][0]["format"] == "custom"
+    finally:
+        if a is not None:
+            a.close()
+        if b is not None:
+            b.close()
+        http_a.close()
+        http_b.close()
+
+
+def test_curated_game_plays_all_rounds_inside_the_panel_and_scrubs_on_finish():
+    http_a, _ = make_session("TodFullA")
+    http_b, _ = make_session("TodFullB")
+    a = b = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        match_pair(a, b)
+        started = start_game(a, b)
+        game_id = started["game_id"]
+        a_id = a.hello["payload"]["session"]["id"]
+        b_id = b.hello["payload"]["session"]["id"]
+
+        locked = vote_both(b, a, game_id, "curated")
+        assert locked["truth_or_dare"]["format"] == "curated"
+
+        # Round 1: guest gives, host answers. The prompt stays in the panel.
+        answering, options = give_curated(b, a, game_id, "truth")
         assert answering["turn_session_id"] == a_id
-        assert answering["truth_or_dare"]["responder_session_id"] == a_id
+        assert answering["truth_or_dare"]["taker_session_id"] == a_id
+        assert answering["truth_or_dare"]["options"] == []
+        assert answering["truth_or_dare"]["prompt"]["id"] == options[0]["id"]
 
-        # Only the responder can finish the round. The chooser must not be able
-        # to close their own prompt.
-        b.send("game.done", {"game_id": game_id})
+        # The giver cannot answer their own prompt.
+        b.send("game.answer", {"game_id": game_id, "text": "Sneaky answer."})
         assert b.until("error")["payload"]["code"] == "GAME_NOT_YOUR_TURN"
 
-        state = finish(a, b, game_id)
-        assert state["truth_or_dare"]["round"] == 2
-        assert state["truth_or_dare"]["phase"] == "choosing"
-        assert state["truth_or_dare"]["chooser_session_id"] == a_id
-        assert state["truth_or_dare"]["completed_rounds"] == 1
+        state = answer(a, b, game_id, "A real answer, typed in the panel.")
+        tod = state["truth_or_dare"]
+        assert tod["round"] == 2
+        assert tod["phase"] == "giving"
+        assert tod["giver_session_id"] == a_id
+        assert tod["taker_session_id"] == b_id
+        assert tod["completed_rounds"] == 1
+        assert tod["history"][-1]["status"] == "answered"
+        assert tod["history"][-1]["answer_text"] == "A real answer, typed in the panel."
 
-        # A custom prompt is normalized and stored; the other person passes.
+        # Round 2: roles swap. A custom prompt is not allowed in curated mode.
         a.send("game.draw", {"game_id": game_id, "mode": "dare"})
+        drawn = collect(a, {"ack", "game.state"})
+        state = next(
+            frame["payload"] for frame in drawn if frame["type"] == "game.state"
+        )
+        b.until("game.state")
+        options = state["truth_or_dare"]["options"]
+        a.send("game.choose", {"game_id": game_id, "custom_text": "Not allowed."})
+        assert a.until("error")["payload"]["code"] == "GAME_PROMPT_INVALID"
+
+        # Pick a real card, then pass it privately. The round advances and the
+        # roles swap; a pass is never a penalty and never blocks the chat.
+        a.send("game.choose", {"game_id": game_id, "prompt_id": options[0]["id"]})
         collect(a, {"ack", "game.state"})
         b.until("game.state")
-        a.send(
-            "game.choose",
-            {
-                "game_id": game_id,
-                "custom_text": "Send a one-line poem about snacks.",
-            },
-        )
-        collect(a, {"ack", "game.state"})
-        custom = b.until("game.state")["payload"]
-        assert custom["truth_or_dare"]["prompt"] == {
-            "id": "custom",
-            "mode": "dare",
-            "text": "Send a one-line poem about snacks.",
-            "source": "custom",
-        }
-        state = finish(b, a, game_id, event="game.pass")
+        state = pass_round(b, a, game_id)
         assert state["truth_or_dare"]["passes"] == 1
         assert state["truth_or_dare"]["round"] == 3
+        assert state["truth_or_dare"]["giver_session_id"] == b_id
 
-        # Play out the remaining rounds. The chooser alternates each round and
-        # the final game.result is a cooperative completion, not a win.
-        for round_number in range(3, 7):
-            chooser = state["truth_or_dare"]["chooser_session_id"]
-            chooser_socket = b if chooser == b_id else a
-            responder_socket = a if chooser_socket is b else b
-            answering = draw_and_choose(
-                chooser_socket, responder_socket, game_id, "truth"
-            )
-            state = finish(
-                responder_socket,
-                chooser_socket,
-                game_id,
-                final=round_number == 6,
-            )
-            if round_number < 6:
-                assert state["truth_or_dare"]["round"] == round_number + 1
-                assert answering["truth_or_dare"]["mode"] == "truth"
+        for round_number in range(3, 6):
+            giver = b if state["truth_or_dare"]["giver_session_id"] == b_id else a
+            taker = a if giver is b else b
+            give_curated(giver, taker, game_id, "truth")
+            state = answer(taker, giver, game_id, f"Answer for round {round_number}.")
+            assert state["truth_or_dare"]["round"] == round_number + 1
 
-        assert state["status"] == "completed"
-        assert state["reason"] == "finished"
-        assert state["truth_or_dare"]["phase"] == "complete"
-        assert state["truth_or_dare"]["completed_rounds"] == 5
-        assert state["truth_or_dare"]["passes"] == 1
-        assert len(state["truth_or_dare"]["history"]) == 6
+        giver = b if state["truth_or_dare"]["giver_session_id"] == b_id else a
+        taker = a if giver is b else b
+        give_curated(giver, taker, game_id, "truth")
+        final = answer(taker, giver, game_id, "The last answer.", final=True)
+
+        assert final["status"] == "completed"
+        assert final["reason"] == "finished"
+        assert final["truth_or_dare"]["phase"] == "complete"
+        assert final["truth_or_dare"]["completed_rounds"] == 5
+        assert final["truth_or_dare"]["passes"] == 1
+        assert final["truth_or_dare"]["history"] == []
+        assert final["truth_or_dare"]["prompt"] is None
+        assert final["truth_or_dare"]["giver_session_id"] is None
 
         row = asyncio.run(
             fetchrow(
@@ -219,7 +333,9 @@ def test_truth_or_dare_full_rounds_and_chat_survives():
         )
         assert row["game_type"] == "truth_or_dare"
         assert row["status"] == "completed"
-        assert '"phase": "complete"' in str(row["state"])
+        assert json.loads(row["state"])["history"] == []
+        assert "Answer for round" not in str(row["state"])
+        assert "last answer" not in str(row["state"]).lower()
 
         # The conversation is untouched by the game ending.
         body = f"still talking after the game {uuid.uuid4().hex[:6]}"
@@ -237,9 +353,9 @@ def test_truth_or_dare_full_rounds_and_chat_survives():
         http_b.close()
 
 
-def test_bad_custom_prompt_is_rejected_without_advancing():
-    http_a, _ = make_session("TodBadA")
-    http_b, _ = make_session("TodBadB")
+def test_custom_mode_keeps_every_answer_inside_the_panel():
+    http_a, _ = make_session("TodCustomA")
+    http_b, _ = make_session("TodCustomB")
     a = b = None
     try:
         a = open_socket(http_a, "A")
@@ -248,25 +364,41 @@ def test_bad_custom_prompt_is_rejected_without_advancing():
         started = start_game(a, b, tone="cozy")
         game_id = started["game_id"]
 
-        b.send("game.draw", {"game_id": game_id, "mode": "truth"})
-        collect(b, {"ack", "game.state"})
-        a.until("game.state")
-        b.send(
-            "game.choose",
-            {"game_id": game_id, "custom_text": "find me at https://example.com"},
+        vote_both(b, a, game_id, "custom")
+        answering = give_custom(
+            b,
+            a,
+            game_id,
+            text="Tell me one small thing that made you smile today.",
         )
-        error = b.until("error")["payload"]
-        assert error["code"] == "GAME_PROMPT_INVALID"
+        assert answering["truth_or_dare"]["format"] == "custom"
+        assert answering["truth_or_dare"]["prompt"]["source"] == "custom"
 
-        # The same table is still open, so a safe custom prompt works.
-        b.send(
+        state = answer(a, b, game_id, "A stranger's dog chose me on the bus.")
+        tod = state["truth_or_dare"]
+        assert tod["phase"] == "giving"
+        assert tod["giver_session_id"] == a.hello["payload"]["session"]["id"]
+        assert tod["history"][-1]["answer_text"] == "A stranger's dog chose me on the bus."
+
+        # Bad prompts and bad answers are rejected without advancing.
+        a.send("game.draw", {"game_id": game_id, "mode": "truth"})
+        collect(a, {"ack", "game.state"})
+        b.until("game.state")
+        a.send("game.choose", {"game_id": game_id, "custom_text": "find me at https://example.com"})
+        assert a.until("error")["payload"]["code"] == "GAME_PROMPT_INVALID"
+        a.send(
             "game.choose",
             {"game_id": game_id, "custom_text": "What is your comfort meal?"},
         )
-        collect(b, {"ack", "game.state"})
-        state = a.until("game.state")["payload"]
-        assert state["truth_or_dare"]["phase"] == "answering"
-        assert state["truth_or_dare"]["prompt"]["text"] == "What is your comfort meal?"
+        collect(a, {"ack", "game.state"})
+        b.until("game.state")
+        b.send("game.answer", {"game_id": game_id, "text": "call me on +1 (555) 123-4567"})
+        assert b.until("error")["payload"]["code"] == "GAME_ANSWER_INVALID"
+
+        # A timeout is a private pass and swaps roles without freezing the chat.
+        state = pass_round(b, a, game_id)
+        assert state["truth_or_dare"]["round"] == 3
+        assert state["truth_or_dare"]["passes"] == 1
     finally:
         if a is not None:
             a.close()
@@ -276,7 +408,7 @@ def test_bad_custom_prompt_is_rejected_without_advancing():
         http_b.close()
 
 
-def test_reconnect_restores_truth_or_dare_then_chat_end_abandons_it():
+def test_reconnect_restores_the_transcript_and_chat_end_erases_it():
     http_a, _ = make_session("TodReconnectA")
     http_b, _ = make_session("TodReconnectB")
     a = b = None
@@ -286,7 +418,8 @@ def test_reconnect_restores_truth_or_dare_then_chat_end_abandons_it():
         match_id = match_pair(a, b)["match_id"]
         started = start_game(a, b)
         game_id = started["game_id"]
-        draw_and_choose(b, a, game_id, "dare")
+        vote_both(b, a, game_id, "custom")
+        give_custom(b, a, game_id, text="What is your secret comfort show?")
 
         a.close()
         a = None
@@ -295,20 +428,32 @@ def test_reconnect_restores_truth_or_dare_then_chat_end_abandons_it():
         assert active["match_id"] == match_id
         assert active["game"]["game_id"] == game_id
         assert active["game"]["truth_or_dare"]["phase"] == "answering"
-        assert active["game"]["truth_or_dare"]["prompt"]["mode"] == "dare"
+        assert (
+            active["game"]["truth_or_dare"]["prompt"]["text"]
+            == "What is your secret comfort show?"
+        )
         resumed = resumed_socket.until("match.resumed")["payload"]
-        assert resumed["game"]["truth_or_dare"]["prompt"] == active["game"]["truth_or_dare"]["prompt"]
+        assert (
+            resumed["game"]["truth_or_dare"]["prompt"]
+            == active["game"]["truth_or_dare"]["prompt"]
+        )
         a = resumed_socket
+
+        # Answer once so the transcript has real text, then end the chat.
+        state = answer(a, b, game_id, "It is a cooking show from 2009.")
+        assert state["truth_or_dare"]["history"][-1]["answer_text"]
 
         a.send("chat.end", {"reason": "leave"})
         a.until("chat.ended")
         b.until("chat.ended")
         row = asyncio.run(
             fetchrow(
-                "select status from games where id = $1", uuid.UUID(game_id)
+                "select status, state from games where id = $1",
+                uuid.UUID(game_id),
             )
         )
         assert row["status"] == "abandoned"
+        assert row["state"] is None
     finally:
         if a is not None:
             a.close()
@@ -318,9 +463,117 @@ def test_reconnect_restores_truth_or_dare_then_chat_end_abandons_it():
         http_b.close()
 
 
-def test_expired_round_is_auto_passed_by_the_sweep():
+def test_leaving_scrubs_custom_text_before_publishing_the_result():
+    http_a, _ = make_session("TodLeaveA")
+    http_b, _ = make_session("TodLeaveB")
+    a = b = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        match_pair(a, b)
+        started = start_game(a, b)
+        game_id = started["game_id"]
+        vote_both(b, a, game_id, "custom")
+        give_custom(b, a, game_id, text="Secret custom prompt text")
+
+        b.send("game.leave", {"game_id": game_id})
+        seen = collect(b, {"ack", "game.result"})
+        result = next(frame["payload"] for frame in seen if frame["type"] == "game.result")
+        assert result["reason"] == "left"
+        assert result["truth_or_dare"]["phase"] == "complete"
+        assert result["truth_or_dare"]["history"] == []
+        assert result["truth_or_dare"]["prompt"] is None
+        a.until("game.result")
+
+        row = asyncio.run(
+            fetchrow(
+                "select status, state from games where id = $1",
+                uuid.UUID(game_id),
+            )
+        )
+        assert row["status"] == "abandoned"
+        assert "Secret custom prompt text" not in str(row["state"])
+        assert json.loads(row["state"])["history"] == []
+    finally:
+        if a is not None:
+            a.close()
+        if b is not None:
+            b.close()
+        http_a.close()
+        http_b.close()
+
+
+def test_declining_an_invite_scrubs_the_prepared_state():
+    http_a, _ = make_session("TodDeclineA")
+    http_b, _ = make_session("TodDeclineB")
+    a = b = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        match_pair(a, b)
+        a.send("game.invite", {"game": "truth_or_dare", "tone": "bold"})
+        collect(a, {"ack", "game.invited"})
+        invited = b.until("game.invited")["payload"]
+        b.send("game.decline", {"game_id": invited["game_id"]})
+        seen = collect(b, {"ack", "game.result"})
+        result = next(frame["payload"] for frame in seen if frame["type"] == "game.result")
+        assert result["reason"] == "declined"
+        assert result["truth_or_dare"]["phase"] == "complete"
+        assert result["truth_or_dare"]["history"] == []
+        a.until("game.result")
+    finally:
+        if a is not None:
+            a.close()
+        if b is not None:
+            b.close()
+        http_a.close()
+        http_b.close()
+
+
+def test_expired_giving_round_is_auto_passed_by_the_sweep():
     http_a, _ = make_session("TodTimeoutA")
     http_b, _ = make_session("TodTimeoutB")
+    a = b = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        match_pair(a, b)
+        started = start_game(a, b)
+        game_id = started["game_id"]
+        b_id = b.hello["payload"]["session"]["id"]
+        a_id = a.hello["payload"]["session"]["id"]
+        vote_both(b, a, game_id, "curated")
+
+        asyncio.run(
+            fetchrow(
+                "update games set turn_deadline_at = now() - interval '1 second' "
+                "where id = $1 returning status",
+                uuid.UUID(game_id),
+            )
+        )
+
+        # The test env runs the maintenance sweep every second. The giver
+        # timed out, so the round is a private pass and roles swap.
+        state = a.until("game.state")["payload"]
+        assert state["status"] == "active"
+        assert state["truth_or_dare"]["round"] == 2
+        assert state["truth_or_dare"]["phase"] == "giving"
+        assert state["truth_or_dare"]["passes"] == 1
+        assert state["truth_or_dare"]["history"][-1]["status"] == "timeout"
+        assert state["truth_or_dare"]["giver_session_id"] == a_id
+        assert state["truth_or_dare"]["taker_session_id"] == b_id
+    finally:
+        if a is not None:
+            a.close()
+        if b is not None:
+            b.close()
+        http_a.close()
+        http_b.close()
+
+
+def test_expired_mode_vote_defaults_to_the_curated_deck():
+    http_a, _ = make_session("TodVoteTimeoutA")
+    http_b, _ = make_session("TodVoteTimeoutB")
     a = b = None
     try:
         a = open_socket(http_a, "A")
@@ -337,13 +590,50 @@ def test_expired_round_is_auto_passed_by_the_sweep():
             )
         )
 
-        # The test env runs the maintenance sweep every second. The expired
-        # choosing phase must advance, not abandon the game.
         state = a.until("game.state")["payload"]
-        assert state["truth_or_dare"]["round"] == 2
-        assert state["truth_or_dare"]["phase"] == "choosing"
-        assert state["truth_or_dare"]["history"][-1]["status"] == "timeout"
-        assert state["status"] == "active"
+        tod = state["truth_or_dare"]
+        assert tod["phase"] == "giving"
+        assert tod["format"] == "curated"
+        assert tod["mode_reason"] == "default"
+        assert tod["votes"] == []
+        assert state["turn_session_id"] == tod["giver_session_id"]
+    finally:
+        if a is not None:
+            a.close()
+        if b is not None:
+            b.close()
+        http_a.close()
+        http_b.close()
+
+
+def test_client_resolve_advances_an_expired_vote_without_an_error():
+    http_a, _ = make_session("TodResolveA")
+    http_b, _ = make_session("TodResolveB")
+    a = b = None
+    try:
+        a = open_socket(http_a, "A")
+        b = open_socket(http_b, "B")
+        match_pair(a, b)
+        started = start_game(a, b)
+        game_id = started["game_id"]
+
+        asyncio.run(
+            fetchrow(
+                "update games set turn_deadline_at = now() - interval '1 second' "
+                "where id = $1 returning status",
+                uuid.UUID(game_id),
+            )
+        )
+
+        a.send("game.resolve", {"game_id": game_id})
+        seen = collect(a, {"ack", "game.state"})
+        state = next(
+            frame["payload"] for frame in seen if frame["type"] == "game.state"
+        )
+        assert state["truth_or_dare"]["phase"] == "giving"
+        assert state["truth_or_dare"]["format"] == "curated"
+        assert state["truth_or_dare"]["mode_reason"] == "default"
+        b.until("game.state")
     finally:
         if a is not None:
             a.close()

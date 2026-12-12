@@ -426,13 +426,15 @@ class VibeRatePayload(BaseModel):
 
 
 TodTone = Literal["cozy", "playful", "bold"]
+TodFormat = Literal["custom", "curated"]
 TodMode = Literal["truth", "dare"]
-TodPhase = Literal["choosing", "picking", "answering", "complete"]
-TodHistoryStatus = Literal["done", "passed", "timeout"]
+TodPhase = Literal["mode_vote", "giving", "answering", "complete"]
+TodHistoryStatus = Literal["answered", "passed", "timeout"]
+TodModeReason = Literal["agreed", "first_vote", "only_vote", "default"]
 
 
 class TodOption(BaseModel):
-    """One card on the table. Only the chooser sees the text in the UI."""
+    """One card on the table. Only the giver sees the text before choosing."""
 
     id: str = Field(min_length=1, max_length=80)
     mode: TodMode
@@ -442,29 +444,39 @@ class TodOption(BaseModel):
 class TodPrompt(BaseModel):
     id: str = Field(min_length=1, max_length=80)
     mode: TodMode
-    text: str = Field(min_length=1, max_length=180)
+    text: str = Field(min_length=1, max_length=300)
     source: Literal["deck", "custom"]
+
+
+class TodVote(BaseModel):
+    session_id: UUID
+    format: TodFormat
 
 
 class TodHistory(BaseModel):
     round: int = Field(ge=1, le=12)
     mode: TodMode | None
-    text: str = Field(min_length=1, max_length=180)
-    source: Literal["deck", "custom"]
+    prompt_text: str | None = Field(default=None, max_length=300)
+    prompt_source: Literal["deck", "custom"] | None = None
+    answer_text: str | None = Field(default=None, max_length=800)
     status: TodHistoryStatus
-    actor_session_id: UUID | None
+    giver_session_id: UUID | None
+    taker_session_id: UUID | None
 
 
 class TruthOrDareView(BaseModel):
-    """The authoritative round. Clients render it; they never advance it."""
+    """The authoritative game. Clients render it; they never advance it."""
 
     tone: TodTone
     round: int = Field(ge=1, le=12)
     max_rounds: int = Field(ge=1, le=12)
     phase: TodPhase
-    chooser_session_id: UUID | None
-    responder_session_id: UUID | None
-    mode: TodMode | None
+    format: TodFormat | None
+    votes: list[TodVote]
+    mode_reason: TodModeReason | None
+    giver_session_id: UUID | None
+    taker_session_id: UUID | None
+    round_mode: TodMode | None
     options: list[TodOption]
     prompt: TodPrompt | None
     history: list[TodHistory]
@@ -501,18 +513,30 @@ class GameDrawPayload(BaseModel):
     mode: TodMode
 
 
+class GameVotePayload(BaseModel):
+    game_id: UUID
+    format: TodFormat
+
+
 class GameChoosePayload(BaseModel):
     """A dealt card id or a short custom prompt, never both."""
 
     game_id: UUID
     prompt_id: str | None = Field(default=None, min_length=1, max_length=80)
-    custom_text: str | None = Field(default=None, min_length=1, max_length=180)
+    custom_text: str | None = Field(default=None, min_length=1, max_length=300)
 
     @model_validator(mode="after")
     def _exactly_one_prompt(self) -> "GameChoosePayload":
         if (self.prompt_id is None) == (self.custom_text is None):
             raise ValueError("Choose a card or write a prompt.")
         return self
+
+
+class GameAnswerPayload(BaseModel):
+    """The taker's in-panel answer. It never becomes a chat message."""
+
+    game_id: UUID
+    text: str = Field(min_length=1, max_length=800)
 
 
 class GameView(BaseModel):
@@ -604,9 +628,11 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "game.accept": GameIdPayload,
     "game.decline": GameIdPayload,
     "game.move": GameMovePayload,
+    "game.vote": GameVotePayload,
+    "game.resolve": GameIdPayload,
     "game.draw": GameDrawPayload,
     "game.choose": GameChoosePayload,
-    "game.done": GameIdPayload,
+    "game.answer": GameAnswerPayload,
     "game.pass": GameIdPayload,
     "game.nudge": GameIdPayload,
     "game.leave": GameIdPayload,
@@ -625,9 +651,11 @@ ACKED_EVENTS = frozenset(
         "game.accept",
         "game.decline",
         "game.move",
+        "game.vote",
+        "game.resolve",
         "game.draw",
         "game.choose",
-        "game.done",
+        "game.answer",
         "game.pass",
         "game.nudge",
         "game.leave",

@@ -59,6 +59,10 @@ def _server_env() -> dict[str, str]:
             "METRICS_ENABLED": "true",
             # Fast feedback in the E2E flow; production keeps the real values.
             "QUEUE_DISCONNECT_GRACE_SECONDS": "2",
+            # The real vote is five seconds. Two browser contexts can take a
+            # moment to click, so the E2E build gets a wider window; the unit
+            # and realtime suites prove the five-second deadline separately.
+            "TRUTH_OR_DARE_MODE_VOTE_SECONDS": "15",
             "VIBE_RATING_MIN_SECONDS": "0",
             "VIBE_RATING_MIN_MESSAGES": "1",
             "VIBE_RATING_MIN_SESSION_AGE_SECONDS": "0",

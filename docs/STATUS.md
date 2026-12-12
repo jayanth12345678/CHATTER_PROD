@@ -1,4 +1,4 @@
-# Status — 2026-12-11
+# Status — 2026-12-12
 
 This is the repo-local “where am I / what is left” file. It is intentionally short.
 The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HANDOFF.md`.
@@ -26,13 +26,13 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Retention | ✅ | daily in-process sweep + CLI/dry run; matches/messages 30 days, reports 180, ended sessions 30, Spark 7 days |
 | Saved connections + streaks | ✅ v1 | private mutual keep, 3-link cap, online ring, UTC shared streak, report freeze/block sever |
 | Connect 4 | ✅ v1 | server-authoritative board, invite/accept/decline/move/leave, reconnect, turn timer, match-bound |
-| Truth or Dare | ✅ v1 | curated 3-tone deck, 6 alternating rounds, custom prompts, done/pass/nudge, auto-timeout, answer in chat |
+| Truth or Dare | ✅ v2 | 5-second custom/curated vote, alternating giver/taker, in-panel Q&A, 72-card deck, auto-erase on end |
 | Moderation dashboard | ✅ v1 | internal Basic auth + CSRF, evidence snapshots, resolve/ban, audit trail, CLI fallback |
 | Turnstile bot check | ✅ | optional locally, mandatory in production; public site key via `/v1/config` |
 | Kill switches | ✅ | chat, matching, connections, games; safety actions never gated |
 | Observability | ✅ | `/health/*`, `/status`, token-protected `/metrics`, JSON logs, optional Sentry |
 | Backup / restore | ✅ | `ops/backup.ps1`, `ops/restore-drill.ps1`, verified drill |
-| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare/report/end; CI job configured |
+| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare v2/report/end; CI job configured |
 | Load test | ✅ | documented local breaking point at 500–600 sockets |
 | Daily retention | ✅ | in-process daily sweep + manual CLI/dry run |
 | Campus/city launch seed | 📋 | operational checklist in `docs/RUNBOOK.md`; real invited people only |
@@ -45,7 +45,58 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 
 ---
 
-## Done this session — Truth or Dare v1
+## Done this session — Truth or Dare v2
+
+**Goal:** turn the first in-chat game into a real giver/taker conversation:
+pick the format together, keep the whole Q&A inside the panel, and erase it
+automatically when the game ends.
+
+**What shipped:**
+
+- **Five-second format vote.** After the guest accepts, both people choose
+  `curated` (three dealt cards) or `custom` (the giver writes). Matching votes
+  win immediately; a split is decided by the first voter; a lone vote wins at
+  the deadline; no votes fall back to the curated deck. Clients make one safe
+  `game.resolve` call at the deadline and the maintenance sweep is the fallback.
+- **Giver/taker rounds.** The guest gives first. The giver chooses truth or
+  dare, then picks a card or writes a 1–180 character prompt. The taker answers
+  inside the panel (1–500 characters) or passes privately. Roles swap after
+  every answer, pass or timeout; six rounds by default.
+- **The panel stays open.** Removing the old “answer in chat” step also removed
+  every automatic close. Closing the panel only hides it; `End game` is always
+  in the footer and the compact strip always carries a route back in. Report
+  and block remain in the chat menu.
+- **Ephemeral transcript.** The running history powers the in-panel transcript
+  and survives reconnect. Completion, leave, decline, invite expiry or ending
+  the match scrubs prompts, answers and history from `games.state` before the
+  result is published. Completed games keep counts only and never affect rating
+  or Spark.
+- **72-card curated deck.** Twelve truths and twelve dares per cozy/playful/bold
+  tone, rewritten to be warmer, flirtier and more relationship-building. Every
+  card is text-only and none asks for photos, links, contact details or leaving
+  the app.
+- **Events.** `game.vote`, `game.resolve`, `game.answer`; `game.done` removed.
+  `game.draw`, `game.choose`, `game.pass`, `game.nudge`, `game.leave` remain.
+  `docs/PROTOCOL.md` is the contract.
+- **Env.** Added `TRUTH_OR_DARE_MODE_VOTE_SECONDS=5` and
+  `TRUTH_OR_DARE_ANSWER_MAX_CHARS=500`; existing round/choose/answer/custom/
+  nudge knobs stay. No database migration: the change uses the existing
+  `games.state` JSON shape.
+
+**Verified locally (2026-12-12):**
+
+- `ruff check app tests scripts` clean.
+- Full backend suite: **154 passed in 123 s** against real Postgres `5434` +
+  Redis `6380` (34 pure rules tests, 11 realtime Truth or Dare tests).
+- `npm run build` passes.
+- Playwright two-browser E2E: **1 passed (16.3 s)** covering mode vote, curated
+  cards, in-panel answer, role swap, panel persistence, report and end.
+- The E2E API uses a 15-second vote window; the 5-second default is proven by
+  the rules and realtime tests.
+
+---
+
+## Done earlier — Truth or Dare v1
 
 **Goal:** add a second in-chat game that keeps both people talking without
 turning the chat into a panel.

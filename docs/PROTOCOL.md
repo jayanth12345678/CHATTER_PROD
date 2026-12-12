@@ -65,15 +65,17 @@ Rules:
 | `chat.block` | `{}` | yes | Ends the match and blocks the partner from future pairing. |
 | `vibe.rate` | `{"match_id":"uuid", "verdict":"would"\|"unsure"\|"no", "tags":["funny","kind"]}` | yes | Post-chat note. `tags` is optional, 0–2 curated slugs. Idempotent per match. |
 | `game.invite` | `{"game":"connect4"\|"truth_or_dare", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/board per match. `tone` is required for Truth or Dare and ignored for Connect 4. |
-| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board. Connect 4 gives the host the first move; Truth or Dare gives the guest the first choice. |
+| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board. Connect 4 gives the host the first move. Truth or Dare starts a 5-second format vote. |
 | `game.decline` | `{"game_id":"uuid"}` | yes | Only the invited guest; closes the invite without touching the chat. |
 | `game.move` | `{"game_id":"uuid", "column":0}` | yes | Connect 4 only. Column 0–6. The server owns the board, turn order and win detection. |
-| `game.draw` | `{"game_id":"uuid", "mode":"truth"\|"dare"}` | yes | Truth or Dare only. The chooser picks a mode; the server deals three curated cards and moves to `picking`. Repeating it in `picking` swaps the mode and re-deals. |
-| `game.choose` | `{"game_id":"uuid", "prompt_id":"uuid"}` or `{"game_id":"uuid", "custom_text":"..."}` | yes | Truth or Dare only. The chooser picks one of the dealt cards or writes a custom prompt (1–180 characters, no links/handles/contact details). Moves to `answering`. |
-| `game.done` | `{"game_id":"uuid"}` | yes | Truth or Dare only. The responder answered or performed the prompt. The round closes and the other person chooses next. |
-| `game.pass` | `{"game_id":"uuid"}` | yes | Truth or Dare only. The responder passes a round. No penalty; the round closes and the other person chooses next. |
+| `game.vote` | `{"game_id":"uuid", "format":"custom"\|"curated"}` | yes | Truth or Dare only, during `mode_vote`. Each person votes once and cannot change it. Both the same wins; different votes are decided by whoever voted first. A lone vote wins at the deadline; no votes means `curated`. |
+| `game.resolve` | `{"game_id":"uuid"}` | yes | Truth or Dare only. A safe client nudge after the 5-second vote deadline. The server ignores it before the deadline or outside `mode_vote`, so calling it twice is harmless. |
+| `game.draw` | `{"game_id":"uuid", "mode":"truth"\|"dare"}` | yes | Truth or Dare only, during `giving`. The giver picks truth or dare. A `curated` game deals three cards; a `custom` game opens the writing box. Repeating it changes the round kind and re-deals. |
+| `game.choose` | `{"game_id":"uuid", "prompt_id":"uuid"}` or `{"game_id":"uuid", "custom_text":"..."}` | yes | Truth or Dare only, during `giving`. Curated: the giver picks one dealt card. Custom: the giver writes the prompt (1–180 characters, no links/handles/contact details). Moves to `answering`. |
+| `game.answer` | `{"game_id":"uuid", "text":"..."}` | yes | Truth or Dare only, during `answering`. Only the taker may answer. The answer is 1–500 characters, stays inside the game panel, and closes the round; roles swap for the next round. No links/handles/contact details. |
+| `game.pass` | `{"game_id":"uuid"}` | yes | Truth or Dare only, during `answering`. The taker passes privately. No penalty; the round closes and roles swap. |
 | `game.nudge` | `{"game_id":"uuid"}` | yes | Truth or Dare only. Sends a gentle `game.nudged` event to the other person. Rate-limited to once every 30 s. |
-| `game.leave` | `{"game_id":"uuid"}` | yes | Either participant closes the open invite or board. The chat is unaffected. |
+| `game.leave` | `{"game_id":"uuid"}` | yes | Either participant ends the open invite or game at any time. The chat is unaffected. |
 
 ### Report categories
 
@@ -99,10 +101,10 @@ Rules:
 | `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
 | `connection.ready` | `{connection_id, match_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. `match_id` is the Spark's source match. |
 | `game.invited` | `GameView` | A fresh invite. Both people receive it; the guest can accept or decline. |
-| `game.started` | `GameView` | The guest accepted. Both people receive the same authoritative state. |
-| `game.state` | `GameView` | A move, card, answer, pass or timeout was accepted. Both people receive the new state. |
+| `game.started` | `GameView` | The guest accepted. Connect 4 starts the board; Truth or Dare enters `mode_vote`. |
+| `game.state` | `GameView` | A vote, format lock, card, prompt, answer, pass or timeout was accepted. Both people receive the new state. |
 | `game.nudged` | `{game_id, by_session_id}` | Truth or Dare only. A nudge from the other person; clients ignore their own. |
-| `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The game closed or completed. The conversation continues. |
+| `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The game closed or completed. Custom prompts and answers are already scrubbed from the stored state. The conversation continues. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
 | `error` | `{code, message, retryable, for_seq?, retry_after_ms?}` | Never closes unless documented. |
 | `session.replaced` | `{replaced_by, connection_id}` | Internal pub/sub event. The stale socket closes `4005`. New sockets ignore it. |
@@ -141,7 +143,15 @@ for a dealt card, or a winner.
 #### Truth or Dare
 
 `board` is `[]`, `winner_session_id` is `null`, and `truth_or_dare` carries the
-authoritative round:
+authoritative game. A game has a **format** and each round has a **kind**:
+
+- `format` is `custom` (the giver writes the prompt) or `curated` (the server
+  deals three cards). It is `null` only during `mode_vote`.
+- `mode` on a prompt/history entry is the round kind: `truth` or `dare`.
+
+The guest is the first giver; roles swap after every completed or passed round.
+The giver chooses truth or dare, then writes or picks the prompt. The taker
+answers inside the panel; the round does not move back to the chat composer.
 
 ```json
 {
@@ -149,24 +159,32 @@ authoritative round:
   "round": 2,
   "max_rounds": 6,
   "phase": "answering",
-  "chooser_session_id": "uuid",
-  "responder_session_id": "uuid",
-  "mode": "truth",
+  "format": "custom",
+  "mode_reason": "first_vote",
+  "votes": [
+    { "session_id": "uuid", "format": "custom" },
+    { "session_id": "uuid", "format": "curated" }
+  ],
+  "giver_session_id": "uuid",
+  "taker_session_id": "uuid",
+  "round_mode": "truth",
   "options": [],
   "prompt": {
-    "id": "playful-truth-03",
+    "id": "custom",
     "mode": "truth",
-    "text": "What is a small thing that instantly makes you trust someone?",
-    "source": "deck"
+    "text": "What is something you find attractive that has nothing to do with looks?",
+    "source": "custom"
   },
   "history": [
     {
       "round": 1,
       "mode": "dare",
-      "text": "Tell a joke. If they do not laugh, you owe them a truth.",
-      "source": "deck",
-      "status": "done",
-      "actor_session_id": "uuid"
+      "prompt_text": "Send a flirty line that would make someone blush.",
+      "prompt_source": "deck",
+      "answer_text": "You just made my whole day better.",
+      "status": "answered",
+      "giver_session_id": "uuid",
+      "taker_session_id": "uuid"
     }
   ],
   "completed_rounds": 1,
@@ -174,15 +192,40 @@ authoritative round:
 }
 ```
 
-`phase` is `choosing`, `picking`, `answering` or `complete`. Only
-`chooser_session_id` may draw or choose; only `responder_session_id` may send
-`game.done` or `game.pass`. `options` has three cards while `phase` is `picking`
-and is empty otherwise. The deck is curated per tone; custom prompts are
-validated by the server and stored in `prompt.text` for reconnect. The round
-deadline is `turn_deadline_at`: 3 minutes to choose or pick, 5 minutes to
-answer. An expired round is auto-passed by the maintenance sweep so two people
-cannot leave a game frozen. A completed game is not ranked and never changes
-rating or Spark eligibility.
+`phase` is `mode_vote`, `giving`, `answering` or `complete`.
+
+- **`mode_vote`** runs for 5 seconds after the guest accepts. `game.vote` locks a
+  person's format immediately. When both votes are in, the server resolves
+  without waiting: matching votes win; different votes use the first voter's
+  format (`mode_reason: "agreed"` / `"first_vote"`). If the deadline passes,
+  a lone vote wins (`"only_vote"`) and no votes fall back to `curated`
+  (`"default"`). Clients may call `game.resolve` at the deadline; the server
+  checks the stored deadline and ignores early calls. The maintenance sweep is
+  the fallback if both clients are gone.
+- **`giving`**: only `giver_session_id` may draw or choose. A `curated` draw
+  returns three cards and `options` stays populated until one is chosen. A
+  `custom` draw leaves `options` empty and the client shows a 180-character
+  writing box. Switching truth/dare before sending is allowed and re-deals.
+- **`answering`**: only `taker_session_id` may `game.answer` or `game.pass`.
+  The answer is 1–500 characters and is shown to both people in the panel.
+  An answer closes the round (`status: "answered"`); a pass closes it privately
+  (`status: "passed"`). Roles swap and the next round is `giving`.
+- **`complete`**: the last round closed. `giver_session_id` and
+  `taker_session_id` are `null`; the recap keeps `completed_rounds` and
+  `passes` only.
+
+Timers are on `turn_deadline_at`: 5 seconds to vote, 3 minutes to give, and
+5 minutes to answer. A giving or answering timeout records `status: "timeout"`,
+counts as a pass, and swaps roles; the final timeout completes the game. A
+timeout never freezes the chat.
+
+**Ephemeral by design.** While the game is active, `history` powers the running
+transcript inside the panel and survives a reconnect. On completion, leave,
+decline, expiry, an error, or when the conversation ends, the server scrubs
+custom prompts, answers and the transcript from `games.state` before publishing
+the result. The recap is counts only; nothing is kept for the chat or a later
+reconnect. A completed game is not ranked and never changes rating or Spark
+eligibility.
 
 ### Partner object
 
@@ -313,10 +356,17 @@ render immediately and are replaced when the server echo arrives.
 | `GAME_ALREADY_OPEN` | no | One invite or board is already open in this chat. |
 | `GAME_NOT_FOUND` | no | Board missing or not part of this session's match. |
 | `GAME_NOT_YOURS` | no | Only the invited guest can accept or decline. |
-| `GAME_NOT_YOUR_TURN` | no | The other player is to move. |
+| `GAME_NOT_YOUR_TURN` | no | The other person is the giver or taker this turn. |
 | `GAME_COLUMN_FULL` | no | That column has no empty cell. |
 | `GAME_TIMED_OUT` | no | The turn deadline passed; the board closed. |
 | `GAME_EXPIRED` | no | The invite window passed; ask again. |
+| `GAME_PHASE` | no | That action does not belong to the current phase. |
+| `GAME_OPTION_INVALID` | no | Unknown mode or format option. |
+| `GAME_VOTE_INVALID` | no | Duplicate, changed, or non-participant vote. |
+| `GAME_VOTE_CLOSED` | no | The five-second format vote already resolved. |
+| `GAME_PROMPT_INVALID` | no | Custom prompt is empty, too long, or carries a link/handle/contact detail. |
+| `GAME_ANSWER_INVALID` | no | Answer is empty, too long, or carries a link/handle/contact detail. |
+| `GAME_TURN_ENDED` | yes | The deadline closed that turn; render the new state. |
 | `GAME_UNAVAILABLE` | no | The board is finished, closed, or the chat ended. |
 | `FORBIDDEN` | no | Not a participant in that match. |
 | `INTERNAL` | yes | Unexpected server error. |
@@ -440,6 +490,28 @@ chat surface: the board is a modal and the composer stays available underneath.
    `hello.ack.active_match.game` and `match.resumed.game`; expired boards are
    closed instead of restored.
 7. Games are unranked, unrated and never create a Spark or connection.
+
+### Truth or Dare
+
+1. The host invites with a tone; the guest accepts. A 5-second `mode_vote` then
+   picks `custom` (write your own) or `curated` (three-card deck). Each person
+   votes once. Matching votes win; different votes use the first voter's format.
+   A lone vote wins at the deadline; no votes fall back to the deck.
+2. The guest gives first. The giver picks truth or dare, then either writes a
+   prompt (`custom`) or picks one of three dealt cards (`curated`). The taker
+   answers inside the panel. The round closes on `game.answer` or `game.pass`;
+   roles swap and the next giver starts.
+3. The panel stays open for the whole game. A prompt landing never pushes the
+   answer into the chat. Closing the panel only hides it; the game keeps its
+   state. `game.leave` is the explicit end and is always available.
+4. Answers are 1–500 characters; custom prompts are 1–180. Both reject links,
+   handles, emails and phone numbers. The curated decks are text-only: nothing
+   asks for a photo, a call, contact details or leaving the app.
+5. A giving or answering timeout is a private pass and swaps roles. A completed
+   game keeps counts only. Leaving, declining, expiry or ending the match scrubs
+   all prompt/answer text from the stored game immediately.
+6. A report or block ends the match and therefore the game. Report and block stay
+   in the chat menu; the game panel never hides them.
 
 ## 10. Deliberate limitations
 

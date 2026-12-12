@@ -8,12 +8,16 @@ invent a prompt card, or skip the other person's turn.
 A game is bound to one match and is abandoned when the conversation ends. It is
 never rated and never creates a connection; the Spark flow stays separate.
 
-Connect 4 is a board. Truth or Dare is a small alternating round:
+Connect 4 is a board. Truth or Dare is a shared round game:
 
-    choosing -> picking -> answering -> next round
+    mode_vote -> giving -> answering -> next round
 
-Only the chooser may draw/choose; only the responder may finish/pass. The
-maintenance sweep auto-passes an expired round so a game cannot freeze the chat.
+Both people vote on the format for five seconds. The guest gives first: they
+choose truth or dare, then pick a curated card or write a prompt. The taker
+answers inside the panel. Roles swap every round. Only the giver may draw or
+choose; only the taker may answer or pass. The maintenance sweep auto-passes an
+expired turn so a game cannot freeze the chat. A closed game is scrubbed of all
+prompt and answer text before it is stored or published.
 """
 
 from __future__ import annotations
@@ -92,8 +96,8 @@ class GameService:
                     "Pick a tone before inviting someone to Truth or Dare.",
                     status_code=422,
                 )
-            # The host picked the tone, so the guest gets the first choice. That
-            # keeps the invitation from feeling like a host-controlled quiz.
+            # The host picked the tone; the guest gives first once they accept.
+            # That keeps the invitation from feeling like a host-controlled quiz.
             initial_state = tod.new_state(
                 normalized,
                 partner.id,
@@ -186,8 +190,8 @@ class GameService:
             if state is None:
                 await self._abandon(game, db, reason="error", now=now)
                 raise self._unavailable()
-            # A fresh state resets the 60-second invite clock and any cards that
-            # were dealt before the guest accepted.
+            # A fresh state resets the invite clock and opens the five-second
+            # format vote. The guest is seated as the first giver.
             state = tod.new_state(
                 state["tone"],
                 game.guest_session_id,
@@ -197,7 +201,10 @@ class GameService:
             game.state = state
             game.board = []
             game.moves = 0
-            self._set_tod_turn(game, state, now)
+            game.turn_session_id = None
+            game.turn_deadline_at = now + timedelta(
+                seconds=self._settings.truth_or_dare_mode_vote_seconds
+            )
 
         await db.commit()
         await self._publish(game.match_id, "game.started", self._view(game))
@@ -216,12 +223,91 @@ class GameService:
             )
         game.status = GameStatus.DECLINED
         game.ended_at = now_utc()
+        self._scrub_tod(game)
         await db.commit()
         await self._publish(
             game.match_id,
             "game.result",
             {**self._view(game), "reason": "declined"},
         )
+        return game
+
+    async def vote(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        fmt: str,
+    ) -> Game:
+        """Lock one person's five-second format vote.
+
+        Votes are final and recorded in arrival order. As soon as both are in,
+        the format locks without waiting for the deadline; the first vote is
+        the tie-breaker when the two choices differ.
+        """
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._tod_action_game(
+            db, session, game_id, expire=False
+        )
+        if state["phase"] != "mode_vote":
+            raise self._phase_error("The format vote has closed.")
+        if game.turn_deadline_at is not None and game.turn_deadline_at <= now:
+            tod.resolve_vote_timeout(state)
+            game.state = state
+            self._set_tod_turn(game, state, now)
+            await db.commit()
+            await self._publish(game.match_id, "game.state", self._view(game))
+            raise AppError(
+                "GAME_VOTE_CLOSED", "The format vote has closed.", status_code=409
+            )
+        normalized = tod.normalize_format(fmt)
+        if normalized is None:
+            raise AppError(
+                "GAME_OPTION_INVALID",
+                "Pick the deck or your own prompts.",
+                status_code=422,
+            )
+        try:
+            tod.cast_vote(state, session.id, normalized)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_VOTE_INVALID", str(exc), status_code=409
+            ) from exc
+        game.state = state
+        if state["phase"] == "mode_vote":
+            # Both people vote, so there is no single turn owner yet. Keep the
+            # original five-second deadline instead of extending it on a vote.
+            game.turn_session_id = None
+        else:
+            self._set_tod_turn(game, state, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        return game
+
+    async def resolve_vote(
+        self, db: AsyncSession, session: AnonymousSession, game_id: uuid.UUID
+    ) -> Game:
+        """Resolve an expired format vote on a client's safe nudge.
+
+        The 60-second maintenance sweep is the fallback, but a five-second vote
+        should not wait that long. The client calls this at the deadline; the
+        server checks the stored deadline, so an early or duplicate call is a
+        harmless no-op.
+        """
+        self._assert_enabled()
+        game, state, now = await self._tod_action_game(
+            db, session, game_id, expire=False
+        )
+        if state["phase"] != "mode_vote":
+            return game
+        if game.turn_deadline_at is None or game.turn_deadline_at > now:
+            return game
+        tod.resolve_vote_timeout(state)
+        game.state = state
+        self._set_tod_turn(game, state, now)
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
         return game
 
     async def move(
@@ -316,20 +402,31 @@ class GameService:
         game_id: uuid.UUID,
         mode: str,
     ) -> Game:
-        """Deal three cards for the chooser's selected mode."""
+        """Set the round kind for the giver.
+
+        A curated game deals three cards. A custom game deals none and the
+        client opens the writing box. Switching truth/dare before sending is
+        allowed and re-deals from the deck.
+        """
         self._assert_enabled()
         await self._action_limit(session)
         game, state, now = await self._tod_action_game(db, session, game_id)
-        if state["phase"] not in ("choosing", "picking"):
-            raise self._phase_error("Pick a truth or dare first.")
-        self._assert_chooser(state, session)
+        if state["phase"] != "giving":
+            raise self._phase_error("It is not the giving turn right now.")
+        self._assert_giver(state, session)
         normalized_mode = tod.normalize_mode(mode)
         if normalized_mode is None:
             raise AppError(
                 "GAME_OPTION_INVALID", "Pick truth or dare.", status_code=422
             )
-        options = tod.deal(state, normalized_mode)
-        if not options:
+        try:
+            options = tod.draw(state, normalized_mode)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_PHASE", str(exc), status_code=409
+            ) from exc
+        fmt = state.get("format")
+        if fmt == "curated" and not options:
             logger.error(
                 "truth or dare deck is empty",
                 extra={"event": f"game_id={game.id}"},
@@ -337,15 +434,6 @@ class GameService:
             await self._abandon(game, db, reason="error", now=now)
             raise self._unavailable()
 
-        tod.remember_options(state, options)
-        state.update(
-            {
-                "mode": normalized_mode,
-                "options": options,
-                "phase": "picking",
-                "prompt": None,
-            }
-        )
         game.state = state
         game.turn_session_id = session.id
         game.turn_deadline_at = now + timedelta(
@@ -364,13 +452,13 @@ class GameService:
         prompt_id: str | None,
         custom_text: str | None,
     ) -> Game:
-        """Lock in one dealt card or a validated custom prompt."""
+        """Lock in a dealt card or a validated custom prompt."""
         self._assert_enabled()
         await self._action_limit(session)
         game, state, now = await self._tod_action_game(db, session, game_id)
-        if state["phase"] != "picking":
-            raise self._phase_error("Pick a card first.")
-        self._assert_chooser(state, session)
+        if state["phase"] != "giving":
+            raise self._phase_error("Pick truth or dare first.")
+        self._assert_giver(state, session)
         try:
             prompt = tod.choose_prompt(
                 state,
@@ -387,12 +475,11 @@ class GameService:
             {
                 "phase": "answering",
                 "prompt": prompt,
-                "mode": prompt["mode"],
                 "options": [],
             }
         )
         game.state = state
-        game.turn_session_id = state["responder_session_id"]
+        game.turn_session_id = uuid.UUID(str(state["taker_session_id"]))
         game.turn_deadline_at = now + timedelta(
             seconds=self._settings.truth_or_dare_answer_seconds
         )
@@ -400,31 +487,59 @@ class GameService:
         await self._publish(game.match_id, "game.state", self._view(game))
         return game
 
-    async def finish_round(
+    async def answer(
         self,
         db: AsyncSession,
         session: AnonymousSession,
         game_id: uuid.UUID,
         *,
-        status: str,
+        text: str,
     ) -> Game:
-        """Close the answering round as done or passed. Only the responder."""
+        """Close the answering round with an in-panel answer."""
         self._assert_enabled()
         await self._action_limit(session)
         game, state, now = await self._tod_action_game(db, session, game_id)
         if state["phase"] != "answering":
             raise self._phase_error("That round is not waiting on an answer.")
-        if state.get("responder_session_id") != str(session.id):
+        if state.get("taker_session_id") != str(session.id):
             raise AppError(
                 "GAME_NOT_YOUR_TURN",
                 "The other person is answering this one.",
                 status_code=409,
             )
-        if status not in ("done", "passed"):
-            raise AppError("GAME_OPTION_INVALID", "Unknown round result.", status_code=422)
-        await self._close_tod_round(
-            game, state, db, now=now, status=status, actor=session.id
-        )
+        try:
+            next_state = tod.answer_round(
+                state,
+                session.id,
+                text,
+                max_chars=self._settings.truth_or_dare_answer_max_chars,
+            )
+        except ValueError as exc:
+            raise AppError(
+                "GAME_ANSWER_INVALID", str(exc), status_code=422
+            ) from exc
+        await self._finish_tod_round(game, next_state, db, now=now)
+        return game
+
+    async def pass_round(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+    ) -> Game:
+        """Close the answering round privately. Only the taker may pass."""
+        self._assert_enabled()
+        await self._action_limit(session)
+        game, state, now = await self._tod_action_game(db, session, game_id)
+        if state["phase"] != "answering":
+            raise self._phase_error("That round is not waiting on an answer.")
+        try:
+            next_state = tod.pass_round(state, session.id)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_NOT_YOUR_TURN", str(exc), status_code=409
+            ) from exc
+        await self._finish_tod_round(game, next_state, db, now=now)
         return game
 
     async def nudge(
@@ -479,13 +594,12 @@ class GameService:
             return None
         # A Truth or Dare timeout is a passed round, not a dead game. Advance
         # before restoring so a refresh never brings back an expired prompt.
-        await self._close_tod_round(
-            game, state, db, now=now, status="timeout", actor=None
-        )
+        self._apply_tod_timeout(game, state, now)
+        await db.commit()
         return self._view(game)
 
     async def sweep(self, db: AsyncSession) -> int:
-        """Close expired invites and advance/pass expired rounds. Safe per worker."""
+        """Close expired invites and advance/pass expired turns. Safe per worker."""
         games = await GameRepository(db).stale(now=now_utc())
         if not games:
             return 0
@@ -497,6 +611,7 @@ class GameService:
                 game.ended_at = now
                 game.turn_session_id = None
                 game.turn_deadline_at = None
+                self._scrub_tod(game)
                 payloads.append(
                     (
                         game.match_id,
@@ -526,6 +641,7 @@ class GameService:
                 game.ended_at = now
                 game.turn_session_id = None
                 game.turn_deadline_at = None
+                game.state = None
                 payloads.append(
                     (
                         game.match_id,
@@ -535,67 +651,93 @@ class GameService:
                 )
                 continue
 
-            next_state = tod.advance(state, status="timeout", actor_session_id=None)
-            game.state = next_state
-            game.moves = next_state["completed_rounds"] + next_state["passes"]
-            if tod.is_complete(next_state):
-                game.status = GameStatus.COMPLETED
-                game.ended_at = now
-                game.turn_session_id = None
-                game.turn_deadline_at = None
-                payloads.append(
-                    (
-                        game.match_id,
-                        "game.result",
-                        {**self._view(game), "reason": "finished"},
-                    )
+            completed = self._apply_tod_timeout(game, state, now)
+            payloads.append(
+                (
+                    game.match_id,
+                    "game.result" if completed else "game.state",
+                    {
+                        **self._view(game),
+                        **({"reason": "finished"} if completed else {}),
+                    },
                 )
-            else:
-                self._set_tod_turn(game, next_state, now)
-                payloads.append(
-                    (game.match_id, "game.state", self._view(game))
-                )
+            )
 
         await db.commit()
         for match_id, event, payload in payloads:
             await self._publish(match_id, event, payload)
         return len(games)
 
-    async def _close_tod_round(
+    def _apply_tod_timeout(
+        self, game: Game, state: dict, now: datetime
+    ) -> bool:
+        """Resolve an expired vote or pass an expired round. Returns complete."""
+        if state.get("phase") == "mode_vote":
+            tod.resolve_vote_timeout(state)
+            game.state = state
+            game.moves = state["completed_rounds"] + state["passes"]
+            self._set_tod_turn(game, state, now)
+            return False
+        if state.get("phase") in ("giving", "answering"):
+            next_state = tod.timeout_turn(state)
+            game.moves = next_state["completed_rounds"] + next_state["passes"]
+            if tod.is_complete(next_state):
+                self._mark_tod_complete(game, next_state, now)
+                return True
+            game.state = next_state
+            self._set_tod_turn(game, next_state, now)
+            return False
+        return False
+
+    async def _finish_tod_round(
         self,
         game: Game,
-        state: dict,
+        next_state: dict,
         db: AsyncSession,
         *,
         now: datetime,
-        status: str,
-        actor: uuid.UUID | None,
     ) -> None:
-        next_state = tod.advance(
-            state, status=status, actor_session_id=actor
-        )
-        game.state = next_state
+        """Persist an answer/pass. A final round is scrubbed before publishing."""
         game.moves = next_state["completed_rounds"] + next_state["passes"]
         if tod.is_complete(next_state):
-            game.status = GameStatus.COMPLETED
-            game.winner_session_id = None
-            game.ended_at = now
-            game.turn_session_id = None
-            game.turn_deadline_at = None
+            self._mark_tod_complete(game, next_state, now)
             await db.commit()
-            await self._publish(game.match_id, "game.state", self._view(game))
             await self._publish(
                 game.match_id,
                 "game.result",
                 {**self._view(game), "reason": "finished"},
             )
             return
+        game.state = next_state
         self._set_tod_turn(game, next_state, now)
         await db.commit()
         await self._publish(game.match_id, "game.state", self._view(game))
 
+    def _mark_tod_complete(
+        self, game: Game, state: dict, now: datetime
+    ) -> None:
+        """Erase the transcript and close the game as a cooperative finish."""
+        game.state = tod.scrub_state(state)
+        game.status = GameStatus.COMPLETED
+        game.winner_session_id = None
+        game.ended_at = now
+        game.turn_session_id = None
+        game.turn_deadline_at = None
+
+    def _scrub_tod(self, game: Game) -> None:
+        if game.game_type != GameType.TRUTH_OR_DARE:
+            return
+        state = self._state_or_none(game)
+        if state is not None:
+            game.state = tod.scrub_state(state)
+
     async def _tod_action_game(
-        self, db: AsyncSession, session: AnonymousSession, game_id: uuid.UUID
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        *,
+        expire: bool = True,
     ) -> tuple[Game, dict, datetime]:
         game = await self._participant_game(db, session, game_id, lock=True)
         if game.game_type != GameType.TRUTH_OR_DARE or game.status != GameStatus.ACTIVE:
@@ -605,7 +747,30 @@ class GameService:
             now = now_utc()
             await self._abandon(game, db, reason="error", now=now)
             raise self._unavailable()
-        return game, state, now_utc()
+        now = now_utc()
+        if (
+            expire
+            and game.turn_deadline_at is not None
+            and game.turn_deadline_at <= now
+        ):
+            # A late action must not steal a turn that the clock already closed.
+            # Apply the timeout, publish it, and make the stale action retry.
+            completed = self._apply_tod_timeout(game, state, now)
+            await db.commit()
+            await self._publish(
+                game.match_id,
+                "game.result" if completed else "game.state",
+                {
+                    **self._view(game),
+                    **({"reason": "finished"} if completed else {}),
+                },
+            )
+            raise AppError(
+                "GAME_TURN_ENDED",
+                "That turn has ended. The next one is ready.",
+                status_code=409,
+            )
+        return game, state, now
 
     async def _abandon(
         self, game: Game, db: AsyncSession, *, reason: str, now: datetime
@@ -614,6 +779,7 @@ class GameService:
         game.ended_at = now
         game.turn_session_id = None
         game.turn_deadline_at = None
+        self._scrub_tod(game)
         await db.commit()
         await self._publish(
             game.match_id, "game.result", {**self._view(game), "reason": reason}
@@ -656,23 +822,36 @@ class GameService:
             raise rate_limited(limit.retry_after_ms)
 
     def _set_tod_turn(self, game: Game, state: dict, now: datetime) -> None:
-        if state["phase"] == "answering":
-            game.turn_session_id = uuid.UUID(str(state["responder_session_id"]))
+        """Put the turn clock on the current giver or taker.
+
+        A `mode_vote` state has no single turn owner; the vote deadline was
+        already set when the guest accepted, so it is left untouched.
+        """
+        phase = state.get("phase")
+        if phase == "mode_vote":
+            game.turn_session_id = None
+            return
+        if phase == "complete":
+            game.turn_session_id = None
+            game.turn_deadline_at = None
+            return
+        if phase == "answering":
+            game.turn_session_id = uuid.UUID(str(state["taker_session_id"]))
             game.turn_deadline_at = now + timedelta(
                 seconds=self._settings.truth_or_dare_answer_seconds
             )
         else:
-            game.turn_session_id = uuid.UUID(str(state["chooser_session_id"]))
+            game.turn_session_id = uuid.UUID(str(state["giver_session_id"]))
             game.turn_deadline_at = now + timedelta(
                 seconds=self._settings.truth_or_dare_choose_seconds
             )
 
     @staticmethod
-    def _assert_chooser(state: dict, session: AnonymousSession) -> None:
-        if state.get("chooser_session_id") != str(session.id):
+    def _assert_giver(state: dict, session: AnonymousSession) -> None:
+        if state.get("giver_session_id") != str(session.id):
             raise AppError(
                 "GAME_NOT_YOUR_TURN",
-                "It is the other person's turn to choose.",
+                "It is the other person's turn to give.",
                 status_code=409,
             )
 
@@ -712,9 +891,12 @@ class GameService:
                     round=state["round"],
                     max_rounds=state["max_rounds"],
                     phase=state["phase"],
-                    chooser_session_id=state["chooser_session_id"],
-                    responder_session_id=state["responder_session_id"],
-                    mode=state["mode"],
+                    format=state["format"],
+                    votes=state["votes"],
+                    mode_reason=state["mode_reason"],
+                    giver_session_id=state["giver_session_id"],
+                    taker_session_id=state["taker_session_id"],
+                    round_mode=state["round_mode"],
                     options=state["options"],
                     prompt=state["prompt"],
                     history=state["history"],

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, case, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import GameStatus, GameType
@@ -93,7 +93,13 @@ class GameRepository:
     async def abandon_active_for_match(
         self, match_id: uuid.UUID, *, ended_at: datetime
     ) -> None:
-        """Called when the conversation ends; a board cannot outlive its room."""
+        """Called when the conversation ends; a board cannot outlive its room.
+
+        Truth or Dare stores prompt/answer text in its state JSON. When the
+        room closes there is no game left to reconnect to, so the whole state
+        is dropped rather than kept. Connect 4 keeps its board for the audit
+        trail because it contains no free text.
+        """
         await self._db.execute(
             update(Game)
             .where(
@@ -105,5 +111,9 @@ class GameRepository:
                 ended_at=ended_at,
                 turn_session_id=None,
                 turn_deadline_at=None,
+                state=case(
+                    (Game.game_type == GameType.TRUTH_OR_DARE, None),
+                    else_=Game.state,
+                ),
             )
         )

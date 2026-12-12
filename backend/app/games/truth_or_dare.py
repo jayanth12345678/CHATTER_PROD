@@ -1,19 +1,24 @@
-"""Pure Truth or Dare rules, deck and state transitions.
+"""Pure Truth or Dare rules, decks and state transitions.
 
-The server owns the whole round: a client can pick a dealt card or send a short
-custom prompt, but it can never invent a card, skip the other person's turn, or
-decide that a round is finished. Nothing in this module touches the database or
-the network, so every transition can be tested without a running app.
+The server owns the whole game: a client can vote on a format, choose a dealt
+card or write a short custom prompt, and answer inside the panel, but it can
+never invent a card, skip the other person's turn, or decide that a round is
+finished. Nothing in this module touches the database or the network, so every
+transition can be tested without a running app.
 
-A round looks like this:
+A game looks like this:
 
-    choosing -> picking -> answering -> (next round | complete)
+    mode_vote -> giving -> answering -> (next round | complete)
 
-The chooser picks truth or dare, the server deals three cards from the tone deck,
-the chooser picks one (or writes a custom prompt), and the responder answers in
-the real chat before tapping done or pass. Rounds alternate, so both people get
-to ask and answer. Timers are enforced by the game service; `advance` is the one
-function that closes a round, whether it was done, passed or timed out.
+After the guest accepts, both people get a five-second format vote: use the
+curated deck or write prompts yourselves. Once the format is locked, the guest
+gives first. The giver chooses truth or dare, then picks a dealt card or writes
+a prompt. The taker answers in the panel. The round closes when the taker
+answers, passes, or the timer runs out, and the roles swap.
+
+The running transcript exists only while the game is active. `scrub_state`
+removes every prompt and answer before the service publishes a completed,
+abandoned or declined game, so custom content never outlives the game.
 """
 
 from __future__ import annotations
@@ -25,24 +30,30 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 Tone = Literal["cozy", "playful", "bold"]
+Format = Literal["custom", "curated"]
 Mode = Literal["truth", "dare"]
-Phase = Literal["choosing", "picking", "answering", "complete"]
-HistoryStatus = Literal["done", "passed", "timeout"]
+Phase = Literal["mode_vote", "giving", "answering", "complete"]
+HistoryStatus = Literal["answered", "passed", "timeout"]
+ModeReason = Literal["agreed", "first_vote", "only_vote", "default"]
 
 TONES: tuple[Tone, ...] = ("cozy", "playful", "bold")
+FORMATS: tuple[Format, ...] = ("custom", "curated")
 MODES: tuple[Mode, ...] = ("truth", "dare")
-PHASES = frozenset({"choosing", "picking", "answering", "complete"})
-HISTORY_STATUSES = frozenset({"done", "passed", "timeout"})
+PHASES = frozenset({"mode_vote", "giving", "answering", "complete"})
+HISTORY_STATUSES = frozenset({"answered", "passed", "timeout"})
+MODE_REASONS = frozenset({"agreed", "first_vote", "only_vote", "default"})
+STATE_VERSION = 2
 DEFAULT_ROUNDS = 6
 MAX_ROUNDS = 12
 OPTION_COUNT = 3
 MAX_PROMPT_CHARS = 180
+MAX_ANSWER_CHARS = 500
 MAX_HISTORY = MAX_ROUNDS
 
 _TONE_COPY: dict[Tone, str] = {
-    "cozy": "Soft, warm, low pressure.",
-    "playful": "Silly, curious, a little chaotic.",
-    "bold": "Flirty, honest, a bit daring.",
+    "cozy": "Warm, tender and low pressure.",
+    "playful": "Teasing, silly and a little flirty.",
+    "bold": "Brave, honest and blush-worthy.",
 }
 
 _URL_RE = re.compile(r"(?:https?://|www\.)", re.IGNORECASE)
@@ -87,56 +98,86 @@ def _p(
 
 # The deck is intentionally curated: no free-text tags, no photos, no links and
 # nothing that requires leaving the chat. Dares are text-first so they still work
-# on a phone at a bus stop. Bold is flirty, never explicit or coercive.
+# on a phone at a bus stop. Bold is flirty and honest, never explicit or coercive.
 PROMPTS: tuple[Prompt, ...] = (
-    _p("cozy", "truth", 1, "What is a small thing that instantly makes you trust someone?"),
-    _p("cozy", "truth", 2, "What is the kindest thing a stranger has done for you?"),
-    _p("cozy", "truth", 3, "What is a comfort habit you never want to lose?"),
-    _p("cozy", "truth", 4, "When did you last feel truly proud of yourself?"),
-    _p("cozy", "truth", 5, "What is something you miss about being a kid?"),
-    _p("cozy", "truth", 6, "What is the best compliment you have ever received?"),
-    _p("cozy", "truth", 7, "What is a quiet joy most people overlook?"),
-    _p("cozy", "truth", 8, "What is one thing you would like more of in your life right now?"),
-    _p("cozy", "dare", 1, "Send a two-line poem about the mood of this chat."),
-    _p("cozy", "dare", 2, "Describe your perfect rainy afternoon in exactly five words."),
-    _p("cozy", "dare", 3, "Give the other person a cozy nickname and explain it in one line."),
-    _p("cozy", "dare", 4, "Send a compliment about something they said in this chat."),
-    _p("cozy", "dare", 5, "Tell them the last thing that made you smile today."),
-    _p("cozy", "dare", 6, "Write a one-sentence review of your day, like a bookstore blurb."),
-    _p("cozy", "dare", 7, "Use three emoji to describe your week; let them guess the story."),
-    _p("cozy", "dare", 8, "Recommend one small thing they should try this week."),
-    _p("playful", "truth", 1, "What is your most irrational food opinion?"),
-    _p("playful", "truth", 2, "What is the weirdest thing you believed as a child?"),
-    _p("playful", "truth", 3, "What is the last thing you googled?"),
-    _p("playful", "truth", 4, "What is your worst harmless habit?"),
-    _p("playful", "truth", 5, "If your week had a theme song, what would it be?"),
-    _p("playful", "truth", 6, "What is the most dramatic thing you have done over a snack?"),
-    _p("playful", "truth", 7, "What is a talent you have that is completely useless?"),
-    _p("playful", "truth", 8, "What is the pettiest reason you have ever disliked something?"),
-    _p("playful", "dare", 1, "Tell a joke. If they do not laugh, you owe them a truth."),
-    _p("playful", "dare", 2, "Describe your morning like a movie trailer."),
-    _p("playful", "dare", 3, "Send a message as a nature documentary narrator observing the chat."),
-    _p("playful", "dare", 4, "Give them a dramatic nickname and a one-line origin story."),
-    _p("playful", "dare", 5, "Type your next message with your eyes closed, then explain it."),
-    _p("playful", "dare", 6, "Rank three everyday foods and defend the top pick in one sentence."),
-    _p("playful", "dare", 7, "Write a one-star review of your own day."),
-    _p("playful", "dare", 8, "Invent a fake holiday and tell them how to celebrate it."),
+    # Cozy truths
+    _p("cozy", "truth", 1, "What is a small thing someone does that makes you feel at home?"),
+    _p("cozy", "truth", 2, "When did you last feel truly seen by someone?"),
+    _p("cozy", "truth", 3, "What is a green flag you notice before anything else?"),
+    _p("cozy", "truth", 4, "What is your favourite way to be cared for on a bad day?"),
+    _p("cozy", "truth", 5, "What is a compliment you still think about?"),
+    _p("cozy", "truth", 6, "What is something you wish someone would ask you?"),
+    _p("cozy", "truth", 7, "What makes you feel safe enough to be silly?"),
+    _p("cozy", "truth", 8, "What is a tiny tradition you would want in a relationship?"),
+    _p("cozy", "truth", 9, "What is the most romantic thing you have seen someone do?"),
+    _p("cozy", "truth", 10, "What is a song that feels like a hug?"),
+    _p("cozy", "truth", 11, "What is something you are quietly proud of?"),
+    _p("cozy", "truth", 12, "What is a small adventure you would take someone on?"),
+    # Cozy dares
+    _p("cozy", "dare", 1, "Give them a nickname that feels like a warm blanket, then explain it."),
+    _p("cozy", "dare", 2, "Describe your perfect lazy morning with them in three sentences."),
+    _p("cozy", "dare", 3, "Send the softest good-morning text you can write."),
+    _p("cozy", "dare", 4, "Tell them one thing about their vibe that feels comforting."),
+    _p("cozy", "dare", 5, "Write a two-line poem that uses the word 'you'."),
+    _p("cozy", "dare", 6, "Recommend a song for the exact mood of this chat."),
+    _p("cozy", "dare", 7, "Describe your ideal rainy-day date in exactly five words."),
+    _p("cozy", "dare", 8, "Send a compliment you would be a little shy to say out loud."),
+    _p("cozy", "dare", 9, "Tell them a small thing you are looking forward to this week."),
+    _p("cozy", "dare", 10, "Give them a 'safe place' emoji and explain why."),
+    _p("cozy", "dare", 11, "Write a one-sentence thank-you for this conversation so far."),
+    _p("cozy", "dare", 12, "Describe the best hug in one line."),
+    # Playful truths
+    _p("playful", "truth", 1, "What is the most ridiculous thing you have done to get someone's attention?"),
+    _p("playful", "truth", 2, "What is your most irrational dating dealbreaker?"),
+    _p("playful", "truth", 3, "What is the last thing that made you laugh out loud alone?"),
+    _p("playful", "truth", 4, "What is the worst flirty text you have ever sent?"),
+    _p("playful", "truth", 5, "If our chat were a movie, what would the title be?"),
+    _p("playful", "truth", 6, "What is your most useless talent, and how would you show it off?"),
+    _p("playful", "truth", 7, "What is a harmless lie you tell people about yourself?"),
+    _p("playful", "truth", 8, "What is the weirdest compliment you have ever received?"),
+    _p("playful", "truth", 9, "What is your go-to karaoke song, and why that one?"),
+    _p("playful", "truth", 10, "What is the most dramatic thing you have done for a snack?"),
+    _p("playful", "truth", 11, "What is a trend you would secretly love to bring back?"),
+    _p("playful", "truth", 12, "What is the fastest way to make you laugh?"),
+    # Playful dares
+    _p("playful", "dare", 1, "Give them a flirty nickname and use it in your next sentence."),
+    _p("playful", "dare", 2, "Send a pickup line so bad it should be illegal."),
+    _p("playful", "dare", 3, "Describe your dream date like a movie trailer."),
+    _p("playful", "dare", 4, "Write your next message as a dramatic narrator observing this chat."),
+    _p("playful", "dare", 5, "Invent a couple's handshake and describe it in one line."),
+    _p("playful", "dare", 6, "Rank three flirty emoji and defend your top pick."),
+    _p("playful", "dare", 7, "Send a fake 'we met at...' story about the two of you."),
+    _p("playful", "dare", 8, "Write a one-star review of your own flirting."),
+    _p("playful", "dare", 9, "Give them a superhero name based on their vibe."),
+    _p("playful", "dare", 10, "Describe your perfect first date using only emoji."),
+    _p("playful", "dare", 11, "Send the most dramatic goodnight text you can imagine."),
+    _p("playful", "dare", 12, "Compliment them in the style of a cheesy rom-com trailer."),
+    # Bold truths
     _p("bold", "truth", 1, "What is something you find attractive that has nothing to do with looks?"),
-    _p("bold", "truth", 2, "What is the most impulsive thing you have done this year?"),
-    _p("bold", "truth", 3, "What is a boundary you learned the hard way?"),
-    _p("bold", "truth", 4, "What is something you want but have not admitted out loud?"),
-    _p("bold", "truth", 5, "What is your type, in three words, and why?"),
-    _p("bold", "truth", 6, "What is the boldest thing you have ever said to someone you liked?"),
-    _p("bold", "truth", 7, "What is a risk you are glad you took?"),
-    _p("bold", "truth", 8, "What does confidence look like to you?"),
-    _p("bold", "dare", 1, "Send a flirty line and keep a completely straight face."),
-    _p("bold", "dare", 2, "Describe your ideal first date in one sentence."),
-    _p("bold", "dare", 3, "Give them an honest compliment about their energy."),
-    _p("bold", "dare", 4, "Say one thing you would want to know about them by the end of this chat."),
-    _p("bold", "dare", 5, "Write a two-line text you would send after a great date."),
-    _p("bold", "dare", 6, "Admit one thing you are surprisingly competitive about."),
-    _p("bold", "dare", 7, "Tell them a hot take you would defend in public."),
-    _p("bold", "dare", 8, "Send the most dramatic good-morning text you can imagine."),
+    _p("bold", "truth", 2, "What is the boldest flirty move you have ever made?"),
+    _p("bold", "truth", 3, "What is a fantasy date you have never told anyone about?"),
+    _p("bold", "truth", 4, "What makes you feel desired?"),
+    _p("bold", "truth", 5, "What is your love language, and how do you show it?"),
+    _p("bold", "truth", 6, "What is a boundary you have learned to say out loud?"),
+    _p("bold", "truth", 7, "What is the most impulsive romantic thing you have done?"),
+    _p("bold", "truth", 8, "What is something you want to know before a second date?"),
+    _p("bold", "truth", 9, "What is the most attractive thing someone can say to you?"),
+    _p("bold", "truth", 10, "What is a risk you are glad you took in love?"),
+    _p("bold", "truth", 11, "What is your idea of a perfect midnight conversation?"),
+    _p("bold", "truth", 12, "What is one thing you would want to do on a date with them?"),
+    # Bold dares
+    _p("bold", "dare", 1, "Send a flirty line that would make someone blush."),
+    _p("bold", "dare", 2, "Describe your ideal first kiss in one sentence."),
+    _p("bold", "dare", 3, "Give them three specific compliments in a row."),
+    _p("bold", "dare", 4, "Tell them what you would wear on a date with them."),
+    _p("bold", "dare", 5, "Send the most seductive text you can without being explicit."),
+    _p("bold", "dare", 6, "Tell them one thing you would want to do on a second date."),
+    _p("bold", "dare", 7, "Admit one thing you are surprisingly competitive about in love."),
+    _p("bold", "dare", 8, "Write a two-line text you would send after a great date."),
+    _p("bold", "dare", 9, "Give them a bold nickname and a reason."),
+    _p("bold", "dare", 10, "Tell them what kind of tension makes a first date exciting."),
+    _p("bold", "dare", 11, "Send a flirty 'what if' about the two of you."),
+    _p("bold", "dare", 12, "Say the boldest honest thing you have wanted to say in this chat."),
 )
 
 _PROMPTS_BY_ID = {prompt.id: prompt for prompt in PROMPTS}
@@ -148,6 +189,12 @@ def tone_copy(tone: Tone) -> str:
 
 def normalize_tone(value: object) -> Tone | None:
     if isinstance(value, str) and value in TONES:
+        return value  # type: ignore[return-value]
+    return None
+
+
+def normalize_format(value: object) -> Format | None:
+    if isinstance(value, str) and value in FORMATS:
         return value  # type: ignore[return-value]
     return None
 
@@ -164,49 +211,78 @@ def prompt_by_id(prompt_id: object) -> Prompt | None:
     return _PROMPTS_BY_ID.get(prompt_id)
 
 
-def validate_custom_prompt(raw: object, *, max_chars: int = MAX_PROMPT_CHARS) -> str:
-    """Normalize a custom prompt or raise ValueError with user-facing copy.
-
-    This is not a content filter. It removes the highest-risk contact/link
-    patterns and control characters, then applies a short length cap. The chat
-    already carries user text, so the goal is to keep the game from becoming an
-    address/contact exchange prompt.
-    """
+def _validate_text(
+    raw: object,
+    *,
+    max_chars: int,
+    empty_message: str,
+    noun: str,
+) -> str:
     if not isinstance(raw, str):
-        raise ValueError("Write a prompt first.")
+        raise ValueError(empty_message)
     cleaned = " ".join(raw.split()).strip()
     if not cleaned:
-        raise ValueError("Write a prompt first.")
+        raise ValueError(empty_message)
     if len(cleaned) > max_chars:
-        raise ValueError(f"Keep the prompt under {max_chars} characters.")
+        raise ValueError(f"Keep the {noun} under {max_chars} characters.")
     if _CONTROL_RE.search(cleaned):
-        raise ValueError("That prompt has characters we cannot use.")
+        raise ValueError(f"That {noun} has characters we cannot use.")
     if (
         _URL_RE.search(cleaned)
         or _EMAIL_RE.search(cleaned)
         or _HANDLE_RE.search(cleaned)
         or _PHONE_RE.search(cleaned)
     ):
-        raise ValueError("No links, handles, or contact details in a prompt.")
+        raise ValueError("No links, handles, or contact details in the game.")
     return cleaned
+
+
+def validate_custom_prompt(raw: object, *, max_chars: int = MAX_PROMPT_CHARS) -> str:
+    """Normalize a custom prompt or raise ValueError with user-facing copy.
+
+    This is not a content filter. It removes the highest-risk contact/link
+    patterns and control characters, then applies a short length cap. The goal
+    is to keep the game from becoming an address/contact exchange prompt.
+    """
+    return _validate_text(
+        raw,
+        max_chars=max_chars,
+        empty_message="Write a prompt first.",
+        noun="prompt",
+    )
+
+
+def validate_answer_text(raw: object, *, max_chars: int = MAX_ANSWER_CHARS) -> str:
+    """Normalize an in-panel answer with the same privacy guard as prompts."""
+    return _validate_text(
+        raw,
+        max_chars=max_chars,
+        empty_message="Write your answer first.",
+        noun="answer",
+    )
 
 
 def new_state(
     tone: Tone,
-    chooser_session_id: uuid.UUID | str,
-    responder_session_id: uuid.UUID | str,
+    giver_session_id: uuid.UUID | str,
+    taker_session_id: uuid.UUID | str,
     *,
     max_rounds: int = DEFAULT_ROUNDS,
 ) -> dict[str, Any]:
+    """Create a game in `mode_vote`, with the guest already seated as giver."""
     rounds = max(1, min(int(max_rounds), MAX_ROUNDS))
     return {
+        "version": STATE_VERSION,
         "tone": tone,
         "round": 1,
         "max_rounds": rounds,
-        "phase": "choosing",
-        "chooser_session_id": str(chooser_session_id),
-        "responder_session_id": str(responder_session_id),
-        "mode": None,
+        "phase": "mode_vote",
+        "format": None,
+        "votes": [],
+        "mode_reason": None,
+        "giver_session_id": str(giver_session_id),
+        "taker_session_id": str(taker_session_id),
+        "round_mode": None,
         "options": [],
         "prompt": None,
         "history": [],
@@ -214,6 +290,75 @@ def new_state(
         "passes": 0,
         "seen_prompt_ids": [],
     }
+
+
+def _lock_format(state: dict[str, Any], fmt: Format, reason: ModeReason) -> None:
+    state.update(
+        {
+            "format": fmt,
+            "mode_reason": reason,
+            "phase": "giving",
+            "round_mode": None,
+            "options": [],
+            "prompt": None,
+        }
+    )
+
+
+def cast_vote(
+    state: dict[str, Any],
+    session_id: uuid.UUID | str,
+    fmt: Format,
+) -> dict[str, Any]:
+    """Record one format vote and resolve as soon as both are in.
+
+    A vote is final: changing it would make "first vote decides" ambiguous.
+    Repeating the same vote is idempotent, so a retry after a dropped ack is
+    harmless.
+    """
+    if state.get("phase") != "mode_vote":
+        raise ValueError("The format vote has closed.")
+    sid = str(session_id)
+    if sid not in {
+        str(state.get("giver_session_id")),
+        str(state.get("taker_session_id")),
+    }:
+        raise ValueError("You are not part of this game.")
+    if fmt not in FORMATS:
+        raise ValueError("Pick the deck or your own prompts.")
+    votes = list(state.get("votes") or [])
+    for vote in votes:
+        if vote.get("session_id") == sid:
+            if vote.get("format") == fmt:
+                return state
+            raise ValueError("Your vote is already in.")
+    votes.append({"session_id": sid, "format": fmt})
+    state["votes"] = votes
+    if len(votes) == 2:
+        first = votes[0]
+        if votes[0]["format"] == votes[1]["format"]:
+            _lock_format(state, votes[0]["format"], "agreed")
+        else:
+            _lock_format(state, first["format"], "first_vote")
+    return state
+
+
+def resolve_vote_timeout(state: dict[str, Any]) -> dict[str, Any]:
+    """Lock the format when the five-second window ends without two votes."""
+    if state.get("phase") != "mode_vote":
+        return state
+    votes = list(state.get("votes") or [])
+    if len(votes) >= 2:
+        first = votes[0]
+        if votes[0]["format"] == votes[1]["format"]:
+            _lock_format(state, votes[0]["format"], "agreed")
+        else:
+            _lock_format(state, first["format"], "first_vote")
+    elif len(votes) == 1:
+        _lock_format(state, votes[0]["format"], "only_vote")
+    else:
+        _lock_format(state, "curated", "default")
+    return state
 
 
 def deal(
@@ -279,6 +424,32 @@ def find_option(state: dict[str, Any], prompt_id: object) -> dict[str, str] | No
     return None
 
 
+def draw(
+    state: dict[str, Any],
+    mode: Mode,
+    *,
+    rng: random.Random | None = None,
+) -> list[dict[str, str]]:
+    """Set the round kind. Curated deals cards; custom leaves the writing box."""
+    if state.get("phase") != "giving":
+        raise ValueError("Pick truth or dare during the giving turn.")
+    fmt = normalize_format(state.get("format"))
+    if fmt is None:
+        raise ValueError("The format is not locked yet.")
+    normalized_mode = normalize_mode(mode)
+    if normalized_mode is None:
+        raise ValueError("Pick truth or dare.")
+    state["round_mode"] = normalized_mode
+    state["prompt"] = None
+    if fmt == "custom":
+        state["options"] = []
+        return []
+    options = deal(state, normalized_mode, rng=rng)
+    remember_options(state, options)
+    state["options"] = options
+    return options
+
+
 def choose_prompt(
     state: dict[str, Any],
     prompt_id: object,
@@ -288,60 +459,114 @@ def choose_prompt(
 ) -> dict[str, str]:
     """Return the chosen prompt payload or raise ValueError.
 
-    Exactly one of a dealt prompt id or a custom prompt is accepted. A client
-    cannot store arbitrary text under a deck prompt id.
+    Exactly one of a dealt prompt id or a custom prompt is accepted, and the
+    accepted shape must match the locked format. A client cannot store arbitrary
+    text under a deck prompt id.
     """
-    if prompt_id is not None and custom_text is not None:
-        raise ValueError("Pick a card or write your own, not both.")
-    if prompt_id is not None:
-        option = find_option(state, prompt_id)
-        if option is None:
-            raise ValueError("That card is not on the table any more.")
-        mode = normalize_mode(option.get("mode"))
-        text = option.get("text")
-        if mode is None or not isinstance(text, str) or not text:
-            raise ValueError("That card is not available.")
-        return {"id": option["id"], "mode": mode, "text": text, "source": "deck"}
-    text = validate_custom_prompt(custom_text, max_chars=max_chars)
-    return {"id": "custom", "mode": state["mode"], "text": text, "source": "custom"}
+    if state.get("phase") != "giving":
+        raise ValueError("Choose a prompt during the giving turn.")
+    fmt = normalize_format(state.get("format"))
+    if fmt is None:
+        raise ValueError("The format is not locked yet.")
+    mode = normalize_mode(state.get("round_mode"))
+    if mode is None:
+        raise ValueError("Pick truth or dare first.")
+    if fmt == "custom":
+        if prompt_id is not None:
+            raise ValueError("This round uses your own prompt.")
+        text = validate_custom_prompt(custom_text, max_chars=max_chars)
+        return {"id": "custom", "mode": mode, "text": text, "source": "custom"}
+    if custom_text is not None:
+        raise ValueError("This round uses the deck.")
+    if prompt_id is None:
+        raise ValueError("Pick a card first.")
+    option = find_option(state, prompt_id)
+    if option is None:
+        raise ValueError("That card is not on the table any more.")
+    option_mode = normalize_mode(option.get("mode"))
+    text = option.get("text")
+    if option_mode is None or not isinstance(text, str) or not text:
+        raise ValueError("That card is not available.")
+    return {"id": option["id"], "mode": option_mode, "text": text, "source": "deck"}
+
+
+def answer_round(
+    state: dict[str, Any],
+    session_id: uuid.UUID | str,
+    text: object,
+    *,
+    max_chars: int = MAX_ANSWER_CHARS,
+) -> dict[str, Any]:
+    """Close the round with a validated in-panel answer."""
+    if state.get("phase") != "answering":
+        raise ValueError("That round is not waiting on an answer.")
+    if state.get("taker_session_id") != str(session_id):
+        raise ValueError("The other person is answering this one.")
+    answer = validate_answer_text(text, max_chars=max_chars)
+    return advance(state, status="answered", answer_text=answer)
+
+
+def pass_round(
+    state: dict[str, Any],
+    session_id: uuid.UUID | str,
+) -> dict[str, Any]:
+    """Let the taker close a round privately."""
+    if state.get("phase") != "answering":
+        raise ValueError("That round is not waiting on an answer.")
+    if state.get("taker_session_id") != str(session_id):
+        raise ValueError("The other person is answering this one.")
+    return advance(state, status="passed")
+
+
+def timeout_turn(state: dict[str, Any]) -> dict[str, Any]:
+    """Close an expired giving or answering turn as a private pass."""
+    if state.get("phase") not in ("giving", "answering"):
+        raise ValueError("That turn is already over.")
+    return advance(state, status="timeout")
 
 
 def advance(
     state: dict[str, Any],
     *,
     status: HistoryStatus,
-    actor_session_id: uuid.UUID | str | None,
+    answer_text: str | None = None,
 ) -> dict[str, Any]:
     """Close the current round and return a new state.
 
-    `done` increments the answered count; `passed` and `timeout` increment the
-    pass count. After the final round the state becomes `complete` and the
-    chooser/responder fields are cleared. The caller persists and publishes.
+    `answered` counts a completed round; `passed` and `timeout` count as passes.
+    The last round becomes `complete` and clears both seats. The caller persists
+    and publishes; for a finished game it scrubs before publishing.
     """
     if status not in HISTORY_STATUSES:
         raise ValueError("unknown round status")
+    if state.get("phase") not in ("giving", "answering"):
+        raise ValueError("That turn is already over.")
     prompt = state.get("prompt")
-    mode = state.get("mode")
-    text = prompt.get("text") if isinstance(prompt, dict) else None
-    if not isinstance(text, str) or not text:
-        text = "No card was chosen before the round ended."
-    if mode not in MODES:
-        mode = None
+    prompt_text = (
+        prompt.get("text") if isinstance(prompt, dict) else None
+    )
+    prompt_source = (
+        prompt.get("source") if isinstance(prompt, dict) else None
+    )
+    if not isinstance(prompt_text, str) or not prompt_text:
+        prompt_text = None
+    if prompt_source not in ("deck", "custom"):
+        prompt_source = None
     history = list(state.get("history") or [])
     history.append(
         {
             "round": int(state.get("round", 1)),
-            "mode": mode,
-            "text": text,
-            "source": (prompt or {}).get("source", "deck")
-            if isinstance(prompt, dict)
-            else "deck",
+            "mode": normalize_mode(state.get("round_mode")),
+            "prompt_text": prompt_text,
+            "prompt_source": prompt_source,
+            "answer_text": answer_text if status == "answered" else None,
             "status": status,
-            "actor_session_id": str(actor_session_id) if actor_session_id else None,
+            "giver_session_id": state.get("giver_session_id"),
+            "taker_session_id": state.get("taker_session_id"),
         }
     )
-    completed = int(state.get("completed_rounds", 0)) + (1 if status == "done" else 0)
-    passes = int(state.get("passes", 0)) + (0 if status == "done" else 1)
+    completed = int(state.get("completed_rounds", 0)) + (1 if status == "answered" else 0)
+    passes = int(state.get("passes", 0)) + (0 if status == "answered" else 1)
     next_round = int(state.get("round", 1)) + 1
     next_state = {
         **state,
@@ -349,7 +574,7 @@ def advance(
         "history": history[-MAX_HISTORY:],
         "completed_rounds": completed,
         "passes": passes,
-        "mode": None,
+        "round_mode": None,
         "options": [],
         "prompt": None,
     }
@@ -357,16 +582,16 @@ def advance(
         next_state.update(
             {
                 "phase": "complete",
-                "chooser_session_id": None,
-                "responder_session_id": None,
+                "giver_session_id": None,
+                "taker_session_id": None,
             }
         )
     else:
         next_state.update(
             {
-                "phase": "choosing",
-                "chooser_session_id": state.get("responder_session_id"),
-                "responder_session_id": state.get("chooser_session_id"),
+                "phase": "giving",
+                "giver_session_id": state.get("taker_session_id"),
+                "taker_session_id": state.get("giver_session_id"),
             }
         )
     return next_state
@@ -376,9 +601,60 @@ def is_complete(state: dict[str, Any]) -> bool:
     return state.get("phase") == "complete"
 
 
-def state_from_payload(raw: object, *, max_rounds: int = DEFAULT_ROUNDS) -> dict[str, Any] | None:
+def scrub_state(state: dict[str, Any]) -> dict[str, Any]:
+    """Remove every prompt and answer before a closed game is stored or shown.
+
+    Counts and the tone/format survive so the recap can say what happened. No
+    free text, no transcript, no custom prompt, no answer.
+    """
+    try:
+        rounds = int(state.get("max_rounds", DEFAULT_ROUNDS))
+    except (TypeError, ValueError):
+        rounds = DEFAULT_ROUNDS
+    rounds = max(1, min(rounds, MAX_ROUNDS))
+    try:
+        round_number = int(state.get("round", 1))
+    except (TypeError, ValueError):
+        round_number = 1
+    round_number = max(1, min(round_number, rounds + 1))
+    try:
+        completed = int(state.get("completed_rounds", 0))
+        passes = int(state.get("passes", 0))
+    except (TypeError, ValueError):
+        completed = passes = 0
+    completed = max(0, min(completed, rounds))
+    passes = max(0, min(passes, rounds - completed))
+    fmt = normalize_format(state.get("format"))
+    reason = state.get("mode_reason")
+    return {
+        "version": STATE_VERSION,
+        "tone": normalize_tone(state.get("tone")) or "playful",
+        "round": round_number,
+        "max_rounds": rounds,
+        "phase": "complete",
+        "format": fmt,
+        "votes": [],
+        "mode_reason": reason if reason in MODE_REASONS else None,
+        "giver_session_id": None,
+        "taker_session_id": None,
+        "round_mode": None,
+        "options": [],
+        "prompt": None,
+        "history": [],
+        "completed_rounds": completed,
+        "passes": passes,
+        "seen_prompt_ids": [],
+    }
+
+
+def state_from_payload(
+    raw: object,
+    *,
+    max_rounds: int = DEFAULT_ROUNDS,
+    max_answer_chars: int = MAX_ANSWER_CHARS,
+) -> dict[str, Any] | None:
     """Validate JSON read back from the database before any action uses it."""
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or raw.get("version") != STATE_VERSION:
         return None
     tone = normalize_tone(raw.get("tone"))
     phase = raw.get("phase")
@@ -395,22 +671,52 @@ def state_from_payload(raw: object, *, max_rounds: int = DEFAULT_ROUNDS) -> dict
         return None
     if completed < 0 or passes < 0 or completed + passes > rounds:
         return None
-    chooser = raw.get("chooser_session_id")
-    responder = raw.get("responder_session_id")
+    fmt = raw.get("format")
+    if fmt is not None and fmt not in FORMATS:
+        return None
+    if phase == "mode_vote" and fmt is not None:
+        return None
+    if phase in ("giving", "answering") and fmt is None:
+        return None
+    reason = raw.get("mode_reason")
+    if reason is not None and reason not in MODE_REASONS:
+        return None
+    giver = raw.get("giver_session_id")
+    taker = raw.get("taker_session_id")
     if phase == "complete":
-        chooser = None
-        responder = None
+        giver = None
+        taker = None
     else:
         try:
-            uuid.UUID(str(chooser))
-            uuid.UUID(str(responder))
+            uuid.UUID(str(giver))
+            uuid.UUID(str(taker))
         except (TypeError, ValueError):
             return None
-        if chooser == responder:
+        if giver == taker:
             return None
-    mode = raw.get("mode")
-    if mode is not None and mode not in MODES:
+    round_mode = raw.get("round_mode")
+    if round_mode is not None and round_mode not in MODES:
         return None
+    votes_raw = raw.get("votes") or []
+    if not isinstance(votes_raw, list) or len(votes_raw) > 2:
+        return None
+    votes: list[dict[str, str]] = []
+    seen_voters: set[str] = set()
+    for vote in votes_raw:
+        if not isinstance(vote, dict):
+            return None
+        voter = vote.get("session_id")
+        vote_format = normalize_format(vote.get("format"))
+        try:
+            uuid.UUID(str(voter))
+        except (TypeError, ValueError):
+            return None
+        if vote_format is None or str(voter) in seen_voters:
+            return None
+        seen_voters.add(str(voter))
+        if phase != "mode_vote" and str(voter) not in {str(giver), str(taker)}:
+            return None
+        votes.append({"session_id": str(voter), "format": vote_format})
     options_raw = raw.get("options") or []
     if not isinstance(options_raw, list) or len(options_raw) > OPTION_COUNT:
         return None
@@ -440,7 +746,7 @@ def state_from_payload(raw: object, *, max_rounds: int = DEFAULT_ROUNDS) -> dict
             prompt_mode is None
             or not isinstance(prompt_text, str)
             or not prompt_text
-            or len(prompt_text) > MAX_PROMPT_CHARS
+            or len(prompt_text) > 300
             or prompt_source not in ("deck", "custom")
         ):
             return None
@@ -450,6 +756,8 @@ def state_from_payload(raw: object, *, max_rounds: int = DEFAULT_ROUNDS) -> dict
             "text": prompt_text,
             "source": prompt_source,
         }
+    if phase == "answering" and prompt is None:
+        return None
     history_raw = raw.get("history") or []
     if not isinstance(history_raw, list) or len(history_raw) > MAX_HISTORY:
         return None
@@ -458,14 +766,23 @@ def state_from_payload(raw: object, *, max_rounds: int = DEFAULT_ROUNDS) -> dict
         if not isinstance(entry, dict):
             return None
         entry_status = entry.get("status")
-        entry_text = entry.get("text")
+        entry_text = entry.get("prompt_text")
+        entry_answer = entry.get("answer_text")
         entry_mode = entry.get("mode")
+        entry_source = entry.get("prompt_source")
         if (
             entry_status not in HISTORY_STATUSES
-            or not isinstance(entry_text, str)
-            or not entry_text
-            or len(entry_text) > MAX_PROMPT_CHARS
+            or (entry_text is not None and (not isinstance(entry_text, str) or not entry_text or len(entry_text) > 300))
+            or (
+                entry_answer is not None
+                and (
+                    not isinstance(entry_answer, str)
+                    or not entry_answer
+                    or len(entry_answer) > max_answer_chars
+                )
+            )
             or (entry_mode is not None and entry_mode not in MODES)
+            or (entry_source is not None and entry_source not in ("deck", "custom"))
         ):
             return None
         try:
@@ -476,25 +793,29 @@ def state_from_payload(raw: object, *, max_rounds: int = DEFAULT_ROUNDS) -> dict
             {
                 "round": entry_round,
                 "mode": entry_mode,
-                "text": entry_text,
-                "source": entry.get("source")
-                if entry.get("source") in ("deck", "custom")
-                else "deck",
+                "prompt_text": entry_text,
+                "prompt_source": entry_source,
+                "answer_text": entry_answer,
                 "status": entry_status,
-                "actor_session_id": entry.get("actor_session_id"),
+                "giver_session_id": entry.get("giver_session_id"),
+                "taker_session_id": entry.get("taker_session_id"),
             }
         )
     seen = raw.get("seen_prompt_ids") or []
     if not isinstance(seen, list) or len(seen) > len(PROMPTS):
         return None
     return {
+        "version": STATE_VERSION,
         "tone": tone,
         "round": round_number,
         "max_rounds": rounds,
         "phase": phase,
-        "chooser_session_id": chooser,
-        "responder_session_id": responder,
-        "mode": mode,
+        "format": fmt,
+        "votes": votes,
+        "mode_reason": reason,
+        "giver_session_id": giver,
+        "taker_session_id": taker,
+        "round_mode": round_mode,
         "options": options,
         "prompt": prompt,
         "history": history,

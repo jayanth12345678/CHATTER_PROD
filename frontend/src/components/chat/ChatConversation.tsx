@@ -25,6 +25,7 @@ import type {
   GameResultPayload,
   GameType,
   GameView,
+  TodFormat,
   TodMode,
   TodTone,
 } from "../../lib/types";
@@ -67,9 +68,12 @@ export function ChatConversation({
   onAcceptGame,
   onDeclineGame,
   onMoveGame,
+  onVoteFormat,
+  onResolveVote,
   onDrawCard,
   onChooseCard,
-  onFinishRound,
+  onAnswer,
+  onPass,
   onNudgeGame,
   onLeaveGame,
   onClearGameError,
@@ -98,9 +102,12 @@ export function ChatConversation({
   onAcceptGame: (gameId: string) => boolean;
   onDeclineGame: (gameId: string) => boolean;
   onMoveGame: (gameId: string, column: number) => boolean;
+  onVoteFormat: (gameId: string, format: TodFormat) => boolean;
+  onResolveVote: (gameId: string) => boolean;
   onDrawCard: (gameId: string, mode: TodMode) => boolean;
   onChooseCard: (gameId: string, choice: TodChoice) => boolean;
-  onFinishRound: (gameId: string, status: "done" | "passed") => boolean;
+  onAnswer: (gameId: string, text: string) => boolean;
+  onPass: (gameId: string) => boolean;
   onNudgeGame: (gameId: string) => boolean;
   onLeaveGame: (gameId: string) => boolean;
   onClearGameError: () => void;
@@ -137,12 +144,6 @@ export function ChatConversation({
     // board never appears over the chat without a deliberate tap.
     if (openBoard) setGameOpen(true);
   }, [openBoard, game?.game_id]);
-
-  useEffect(() => {
-    // Answering belongs in the conversation. When a prompt lands, step out of
-    // the panel so the composer is the focus; the compact bar keeps the prompt.
-    if (liveTod?.phase === "answering") setGameOpen(false);
-  }, [game?.game_id, liveTod?.phase]);
 
   useEffect(() => {
     // A finished game is a small shared moment; show the recap once.
@@ -243,14 +244,6 @@ export function ChatConversation({
 
   const usePrompt = (prompt: string) => {
     setDraft(prompt);
-    window.requestAnimationFrame(() => {
-      resize();
-      textareaRef.current?.focus();
-    });
-  };
-
-  const answerInChat = () => {
-    setGameOpen(false);
     window.requestAnimationFrame(() => {
       resize();
       textareaRef.current?.focus();
@@ -406,10 +399,7 @@ export function ChatConversation({
             onClearGameError();
             setGameOpen(true);
           }}
-          onDone={(gameId) => onFinishRound(gameId, "done")}
-          onPass={(gameId) => onFinishRound(gameId, "passed")}
           onNudge={(gameId) => onNudgeGame(gameId)}
-          onAnswerInChat={answerInChat}
         />
       ) : null}
 
@@ -558,10 +548,12 @@ export function ChatConversation({
             partnerName={match.partner.display_name}
             error={gameError}
             nudge={gameNudge}
+            onVoteFormat={(gameId, format) => onVoteFormat(gameId, format)}
+            onResolveVote={(gameId) => onResolveVote(gameId)}
             onDraw={(gameId, mode) => onDrawCard(gameId, mode)}
             onChoose={(gameId, choice) => onChooseCard(gameId, choice)}
-            onDone={(gameId) => onFinishRound(gameId, "done")}
-            onPass={(gameId) => onFinishRound(gameId, "passed")}
+            onAnswer={(gameId, text) => onAnswer(gameId, text)}
+            onPass={(gameId) => onPass(gameId)}
             onAccept={(gameId) => {
               const sent = onAcceptGame(gameId);
               if (sent) setGameOpen(true);
@@ -581,7 +573,6 @@ export function ChatConversation({
             }}
             onNudge={(gameId) => onNudgeGame(gameId)}
             onPlayAgain={(tone) => onInviteGame("truth_or_dare", tone)}
-            onAnswerInChat={answerInChat}
             onClose={() => {
               setGameOpen(false);
               onClearGameError();

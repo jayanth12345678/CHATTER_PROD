@@ -25,6 +25,7 @@ import type {
   ReportCategory,
   SparkCreatedPayload,
   SparkNotice,
+  TodFormat,
   TodMode,
   TodTone,
   VibeVerdict,
@@ -904,6 +905,21 @@ export function useChatSocket({
     [sendFrame],
   );
 
+  const voteFormat = useCallback(
+    (gameId: string, format: TodFormat) => {
+      setGameError(null);
+      return sendFrame("game.vote", { game_id: gameId, format });
+    },
+    [sendFrame],
+  );
+
+  const resolveVote = useCallback(
+    (gameId: string) => {
+      return sendFrame("game.resolve", { game_id: gameId });
+    },
+    [sendFrame],
+  );
+
   const chooseCard = useCallback(
     (
       gameId: string,
@@ -920,12 +936,18 @@ export function useChatSocket({
     [sendFrame],
   );
 
-  const finishRound = useCallback(
-    (gameId: string, status: "done" | "passed") => {
+  const answerPrompt = useCallback(
+    (gameId: string, text: string) => {
       setGameError(null);
-      return sendFrame(status === "done" ? "game.done" : "game.pass", {
-        game_id: gameId,
-      });
+      return sendFrame("game.answer", { game_id: gameId, text });
+    },
+    [sendFrame],
+  );
+
+  const passRound = useCallback(
+    (gameId: string) => {
+      setGameError(null);
+      return sendFrame("game.pass", { game_id: gameId });
     },
     [sendFrame],
   );
@@ -1068,8 +1090,11 @@ export function useChatSocket({
     declineGame,
     moveGame,
     drawCard,
+    voteFormat,
+    resolveVote,
     chooseCard,
-    finishRound,
+    answerPrompt,
+    passRound,
     nudgeGame,
     leaveGame,
     clearGameError,
