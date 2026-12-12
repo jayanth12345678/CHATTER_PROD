@@ -899,6 +899,14 @@ export function useChatSocket({
     [sendFrame],
   );
 
+  const moveTicTacToe = useCallback(
+    (gameId: string, cell: number) => {
+      setGameError(null);
+      return sendFrame("game.cell", { game_id: gameId, cell });
+    },
+    [sendFrame],
+  );
+
   const drawCard = useCallback(
     (gameId: string, mode: TodMode) => {
       setGameError(null);
@@ -1134,6 +1142,7 @@ export function useChatSocket({
     acceptGame,
     declineGame,
     moveGame,
+    moveTicTacToe,
     drawCard,
     voteFormat,
     resolveVote,

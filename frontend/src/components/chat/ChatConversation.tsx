@@ -9,6 +9,7 @@ import {
   Link2,
   ListChecks,
   MoreHorizontal,
+  Pencil,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -44,6 +45,7 @@ import {
 } from "./NeverHaveIEver";
 import { PresenceNotice } from "./PresenceNotice";
 import { RedGreenFlagDialog } from "./RedGreenFlag";
+import { TicTacToeDialog } from "./TicTacToe";
 import { TwoLiesDialog } from "./TwoLies";
 import {
   TruthOrDareDialog,
@@ -78,6 +80,7 @@ export function ChatConversation({
   onAcceptGame,
   onDeclineGame,
   onMoveGame,
+  onTicTacToeMove,
   onVoteFormat,
   onResolveVote,
   onFlag,
@@ -117,6 +120,7 @@ export function ChatConversation({
   onAcceptGame: (gameId: string) => boolean;
   onDeclineGame: (gameId: string) => boolean;
   onMoveGame: (gameId: string, column: number) => boolean;
+  onTicTacToeMove: (gameId: string, cell: number) => boolean;
   onVoteFormat: (gameId: string, format: TodFormat) => boolean;
   onResolveVote: (gameId: string) => boolean;
   onFlag: (gameId: string, choice: RgfChoice) => boolean;
@@ -177,9 +181,13 @@ export function ChatConversation({
             ? liveGame.status === "invited"
               ? "Never Have I Ever invite"
               : "Open Never Have I Ever"
-            : liveGame?.status === "invited"
-              ? "Connect 4 invite"
-              : "Open Connect 4";
+            : liveGame?.game === "tic_tac_toe"
+              ? liveGame.status === "invited"
+                ? "Tic Tac Toe invite"
+                : "Open Tic Tac Toe"
+              : liveGame?.status === "invited"
+                ? "Connect 4 invite"
+                : "Open Connect 4";
 
   useEffect(() => {
     // Accepting the invite publishes game.started for both people; opening the
@@ -220,6 +228,13 @@ export function ChatConversation({
     onClearGameError();
     setGameOpen(false);
     onInviteGame("connect4");
+  };
+
+  const startTicTacToe = () => {
+    setMenuOpen(false);
+    onClearGameError();
+    setGameOpen(false);
+    onInviteGame("tic_tac_toe");
   };
 
   const startTruthOrDare = () => {
@@ -421,6 +436,8 @@ export function ChatConversation({
                         <ListChecks size={15} aria-hidden />
                       ) : liveGame?.game === "never_have_i_ever" ? (
                         <Heart size={15} aria-hidden />
+                      ) : liveGame?.game === "tic_tac_toe" ? (
+                        <Pencil size={15} aria-hidden />
                       ) : (
                         <Gamepad2 size={15} aria-hidden />
                       )}
@@ -435,6 +452,14 @@ export function ChatConversation({
                       >
                         <Grid3x3 size={15} aria-hidden />
                         Play Connect 4
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={startTicTacToe}
+                      >
+                        <Pencil size={15} aria-hidden />
+                        Play Tic Tac Toe
                       </button>
                       <button
                         type="button"
@@ -804,10 +829,39 @@ export function ChatConversation({
             }}
           />
 
+          <TicTacToeDialog
+            open={gameOpen && liveGame?.game === "tic_tac_toe"}
+            game={liveGame?.game === "tic_tac_toe" ? liveGame : null}
+            result={gameResult}
+            selfId={selfId}
+            partnerName={match.partner.display_name}
+            error={gameError}
+            onMove={(gameId, cell) => onTicTacToeMove(gameId, cell)}
+            onAccept={(gameId) => {
+              if (onAcceptGame(gameId)) setGameOpen(true);
+            }}
+            onDecline={(gameId) => {
+              onDeclineGame(gameId);
+              setGameOpen(false);
+            }}
+            onLeave={(gameId) => {
+              if (onLeaveGame(gameId)) setGameOpen(false);
+            }}
+            onInvite={() => {
+              onClearGameError();
+              onInviteGame("tic_tac_toe");
+            }}
+            onClose={() => {
+              setGameOpen(false);
+              onClearGameError();
+            }}
+          />
+
           {liveGame?.game !== "truth_or_dare" &&
           liveGame?.game !== "red_green_flag" &&
           liveGame?.game !== "two_lies" &&
-          liveGame?.game !== "never_have_i_ever" ? (
+          liveGame?.game !== "never_have_i_ever" &&
+          liveGame?.game !== "tic_tac_toe" ? (
             <ConnectFourDialog
               open={gameOpen}
               game={liveGame}

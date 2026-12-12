@@ -1,10 +1,10 @@
 """Small in-chat games. The server owns the state; clients only send intentions.
 
 A game belongs to one match and dies with it. Invitations are one-sided until
-accepted, Connect 4 stores a flat list of 42 cells (0 empty, 1 host, 2 guest),
-and Truth or Dare stores an authoritative round in `state`. No game screen ever
-becomes a second chat surface: declining or leaving leaves the conversation
-exactly where it was.
+accepted, Connect 4 stores a flat list of 42 cells and Tic Tac Toe a flat list
+of 9 cells (0 empty, 1 host, 2 guest), and the conversation games store an
+authoritative round in `state`. No game screen ever becomes a second chat
+surface: declining or leaving leaves the conversation exactly where it was.
 """
 
 from __future__ import annotations

@@ -27,6 +27,7 @@ from app.realtime.hub import PubSubHub
 from app.schemas import (
     PAYLOAD_MODELS,
     GameAnswerPayload,
+    GameCellPayload,
     GameChoosePayload,
     GameDrawPayload,
     GameFlagPayload,
@@ -392,6 +393,13 @@ async def _dispatch(
             assert isinstance(payload, GameMovePayload)
             async with get_session_factory()() as db:
                 await games.move(db, session, payload.game_id, payload.column)
+            await connection.send_ack(client_seq, event_type)
+            return True
+
+        if event_type == "game.cell":
+            assert isinstance(payload, GameCellPayload)
+            async with get_session_factory()() as db:
+                await games.play_cell(db, session, payload.game_id, payload.cell)
             await connection.send_ack(client_seq, event_type)
             return True
 

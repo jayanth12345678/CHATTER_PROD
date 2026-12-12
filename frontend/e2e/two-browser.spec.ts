@@ -428,3 +428,94 @@ test("two anonymous people match, chat, play, and end safely", async ({
     await contextB.close();
   }
 });
+
+test("two people play a full Tic Tac Toe board", async ({ browser }) => {
+  const contextA = await browser.newContext();
+  const contextB = await browser.newContext();
+  const a = await contextA.newPage();
+  const b = await contextB.newPage();
+
+  try {
+    await startAs(a, nameA);
+    await startAs(b, nameB);
+    await expect(a.getByRole("log")).toBeVisible({ timeout: 30_000 });
+    await expect(b.getByRole("log")).toBeVisible({ timeout: 30_000 });
+
+    await a.getByRole("button", { name: "Chat options" }).click();
+    await a.getByRole("menuitem", { name: "Play Tic Tac Toe" }).click();
+    await expect(
+      a.getByText(`Tic Tac Toe invite sent. Waiting for ${nameB}.`),
+    ).toBeVisible();
+    await expect(
+      b.getByText(`${nameA} invited you to Tic Tac Toe.`),
+    ).toBeVisible();
+    await b.getByRole("button", { name: "Accept" }).click();
+
+    const tttA = a.getByRole("dialog", {
+      name: `Tic Tac Toe with ${nameB}`,
+    });
+    const tttB = b.getByRole("dialog", {
+      name: `Tic Tac Toe with ${nameA}`,
+    });
+    await expect(tttA).toBeVisible();
+    await expect(tttB).toBeVisible();
+    await expect(tttA.getByText("Your turn. Draw your mark.")).toBeVisible();
+    await expect(
+      tttB.getByText(`${nameA} is taking their turn.`),
+    ).toBeVisible();
+
+    // The host draws X first. A mark appears on both screens and the turn
+    // passes to the guest without either client sending a board.
+    await tttA
+      .getByRole("button", { name: /Row 1, column 1, empty, tap to draw/ })
+      .click();
+    await expect(
+      tttB.getByRole("button", {
+        name: `Row 1, column 1, ${nameA}'s X`,
+      }),
+    ).toBeVisible();
+    await expect(tttB.getByText("Your turn. Draw your mark.")).toBeVisible();
+
+    await tttB
+      .getByRole("button", { name: /Row 2, column 1, empty, tap to draw/ })
+      .click();
+    await expect(
+      tttA.getByRole("button", {
+        name: `Row 2, column 1, ${nameB}'s O`,
+      }),
+    ).toBeVisible();
+
+    await tttA
+      .getByRole("button", { name: /Row 1, column 2, empty, tap to draw/ })
+      .click();
+    await tttB
+      .getByRole("button", { name: /Row 2, column 2, empty, tap to draw/ })
+      .click();
+    await tttA
+      .getByRole("button", { name: /Row 1, column 3, empty, tap to draw/ })
+      .click();
+
+    // Three X in the top row: the server closes the board and the winning line
+    // is rendered on both sides. No client-side win can decide this.
+    await expect(tttA.getByText("You won.")).toBeVisible();
+    await expect(tttB.getByText(`${nameA} won.`)).toBeVisible();
+    await expect(tttA.locator(".ttt-cell.is-winning")).toHaveCount(3);
+    await expect(tttB.locator(".ttt-cell.is-winning")).toHaveCount(3);
+    await expect(tttA.locator(".ttt-win-swipe path")).toHaveCount(1);
+
+    // Closing the finished board leaves a quiet strip; the board reopens from
+    // there without touching the conversation.
+    await tttA.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(tttA).toHaveCount(0);
+    await expect(
+      a.getByText(/Tic Tac Toe · you won · 5 marks/),
+    ).toBeVisible();
+    await a.getByRole("button", { name: "View board" }).click();
+    await expect(tttA.getByText("You won.")).toBeVisible();
+    await tttA.getByRole("button", { name: "Close", exact: true }).click();
+    await tttB.getByRole("button", { name: "Close", exact: true }).click();
+  } finally {
+    await contextA.close();
+    await contextB.close();
+  }
+});

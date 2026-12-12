@@ -31,6 +31,7 @@ class ConnectionStatus(StrEnum):
 
 class GameType(StrEnum):
     CONNECT4 = "connect4"
+    TIC_TAC_TOE = "tic_tac_toe"
     TRUTH_OR_DARE = "truth_or_dare"
     RED_GREEN_FLAG = "red_green_flag"
     TWO_LIES = "two_lies"
@@ -41,9 +42,10 @@ class GameStatus(StrEnum):
     """A game invitation never interrupts the chat on its own.
 
     `invited` is one-sided until the partner accepts. `declined` and `abandoned`
-    end a board without touching the conversation or the rating. `completed`
-    closes a cooperative game (Truth or Dare, Red Flag / Green Flag, One Truth,
-    Two Lies and Never Have I Ever) that reached its last round.
+    end a game without touching the conversation or the rating. `won` and `draw`
+    close a board game (Connect 4 or Tic Tac Toe). `completed` closes a
+    cooperative game (Truth or Dare, Red Flag / Green Flag, One Truth, Two Lies
+    and Never Have I Ever) that reached its last round.
     """
 
     INVITED = "invited"

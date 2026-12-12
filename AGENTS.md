@@ -86,7 +86,7 @@ docs/             PROTOCOL.md, STATUS.md
 Done: consent/legal, anonymous session, realtime chat, matchmaking, presence, reconnect,
 reports/blocks, themes, onboarding, Conversation Deck icebreakers, vibe/interest
 onboarding, matching compatibility, gender preference + safe lane, positive stamps/Spark,
-connections/streaks, Connect 4, moderation dashboard, Turnstile, kill switches,
+connections/streaks, Connect 4, Tic Tac Toe, moderation dashboard, Turnstile, kill switches,
 observability, backups/restore, two-browser E2E, daily retention.
 
 Next: campus/city launch seed, Echoes wall, Theme Studio/PWA/push. Do not start Pro,

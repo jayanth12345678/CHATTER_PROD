@@ -1403,6 +1403,371 @@
   color: var(--ink-mute);
 }
 
+/* Tic Tac Toe -------------------------------------------------------------- */
+
+.ttt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ttt-status {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ttt-status-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ttt-status-copy strong {
+  font-family: var(--font-display);
+  font-size: clamp(1rem, 2.4vw, 1.18rem);
+  font-weight: 620;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.ttt-status-copy span {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ink-mute);
+}
+
+.ttt-players {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.ttt-player {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: var(--radius-xs);
+  transition:
+    background-color 160ms var(--ease),
+    box-shadow 160ms var(--ease);
+}
+
+.ttt-player.is-partner {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.ttt-player.is-active {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.ttt-player-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.ttt-player-mark .ttt-mark {
+  width: 17px;
+  height: 17px;
+}
+
+.ttt-player-mark .ttt-mark path {
+  animation: none;
+  stroke-dashoffset: 0;
+}
+
+.ttt-player-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.12;
+}
+
+.ttt-player-copy strong {
+  overflow: hidden;
+  font-size: 10.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.ttt-player-copy span {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  color: var(--ink-mute);
+}
+
+.ttt-player-sep {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-mute);
+}
+
+.ttt-board-wrap {
+  display: flex;
+  justify-content: center;
+}
+
+.ttt-board {
+  position: relative;
+  width: min(100%, 330px);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background:
+    radial-gradient(
+      circle at 18% 14%,
+      color-mix(in srgb, var(--accent) 22%, transparent),
+      transparent 54%
+    ),
+    radial-gradient(
+      circle at 84% 90%,
+      color-mix(in srgb, var(--mint) 20%, transparent),
+      transparent 56%
+    ),
+    var(--surface);
+  box-shadow: var(--shadow-hard-sm);
+  isolation: isolate;
+}
+
+.ttt-board::before {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--ink) 10%, transparent) 0.5px,
+    transparent 0.6px
+  );
+  background-size: 5px 5px;
+  content: "";
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.ttt-board.is-live {
+  box-shadow:
+    var(--shadow-hard-sm),
+    0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.ttt-grid,
+.ttt-win-swipe,
+.ttt-cells {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.ttt-grid {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ttt-grid path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 0.9;
+  stroke-linecap: round;
+  opacity: 0.34;
+}
+
+.ttt-cells {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+}
+
+.ttt-cell {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 10%;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms var(--ease);
+}
+
+.ttt-cell:disabled {
+  cursor: default;
+}
+
+.ttt-cell:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+.ttt-cell:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -4px;
+}
+
+.ttt-cell.is-winning {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.ttt-cell.is-winning .ttt-mark {
+  transform: scale(1.03);
+}
+
+.ttt-mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 160ms var(--ease);
+}
+
+.ttt-mark path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ttt-draw 420ms var(--ease) forwards;
+}
+
+.ttt-mark-x path {
+  stroke: var(--ink);
+  stroke-width: 6.2;
+  opacity: 0.86;
+}
+
+.ttt-mark-x path:nth-child(2) {
+  animation-delay: 140ms;
+}
+
+.ttt-mark-o path {
+  stroke: color-mix(in srgb, var(--accent-deep) 58%, var(--ink));
+  stroke-width: 5.8;
+  animation-duration: 560ms;
+}
+
+.ttt-mark.is-pending {
+  opacity: 0.52;
+}
+
+.ttt-mark.is-ghost {
+  opacity: 0;
+  transition: opacity 140ms var(--ease);
+}
+
+.ttt-mark.is-ghost path {
+  animation: none;
+  stroke-dashoffset: 0;
+}
+
+.ttt-cell:not(:disabled):hover .ttt-mark.is-ghost,
+.ttt-cell:not(:disabled):focus-visible .ttt-mark.is-ghost {
+  opacity: 0.17;
+}
+
+.ttt-mark.is-ghost.ttt-mark-o path {
+  stroke: var(--accent-deep);
+}
+
+.ttt-win-swipe {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ttt-win-swipe path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--accent) 58%, var(--ink));
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  opacity: 0.82;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ttt-draw 520ms 180ms var(--ease) forwards;
+}
+
+.ttt-legend {
+  margin: 0;
+  text-align: center;
+  font-size: 8px;
+  letter-spacing: 0.045em;
+  color: var(--ink-mute);
+}
+
+@keyframes ttt-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .ttt-body {
+    gap: 12px;
+  }
+
+  .ttt-board {
+    width: min(100%, 300px);
+  }
+
+  .ttt-players {
+    padding: 6px 7px;
+  }
+
+  .ttt-player {
+    gap: 6px;
+    padding: 4px;
+  }
+
+  .ttt-player-mark {
+    width: 24px;
+    height: 24px;
+  }
+
+  .ttt-player-mark .ttt-mark {
+    width: 15px;
+    height: 15px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ttt-mark path,
+  .ttt-win-swipe path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .ttt-cell,
+  .ttt-player,
+  .ttt-mark,
+  .ttt-mark.is-ghost {
+    transition: none;
+  }
+}
+
 .turnstile-gate {
   display: flex;
   flex-direction: column;

@@ -163,6 +163,7 @@ export interface PublicConfig {
 
 export type GameType =
   | "connect4"
+  | "tic_tac_toe"
   | "truth_or_dare"
   | "red_green_flag"
   | "two_lies"

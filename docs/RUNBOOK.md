@@ -85,8 +85,8 @@ only feature flags, the public Turnstile site key, the legal version, and server
 time. It must never contain a secret.
 
 Open the site in two isolated browser profiles (or one normal and one private
-window), match, send a message, play Connect 4, report/block, and confirm the
-other side receives neutral ending copy. The automated version is
+window), match, send a message, play Connect 4 or Tic Tac Toe, report/block, and
+confirm the other side receives neutral ending copy. The automated version is
 `frontend/npm run test:e2e` (see §8).
 
 ### Rollback a release
@@ -308,9 +308,9 @@ npm run test:e2e
 
 The test starts a disposable API (`scripts/e2e_server.py`) on `8015` with a
 throwaway `chatter2_e2e` database and Redis db 13, plus Vite on `5174`. Two
-isolated browser contexts match, chat, play Connect 4, report, and end. The
-launcher drops and recreates its database on every run, so it cannot leak state
-into development. Set `CHATTER_PYTHON` if the interpreter is not
+isolated browser contexts match, chat, play Connect 4 and Tic Tac Toe, report,
+and end. The launcher drops and recreates its database on every run, so it
+cannot leak state into development. Set `CHATTER_PYTHON` if the interpreter is not
 `repo/venv/Scripts/python.exe` (Linux CI uses `CHATTER_PYTHON=python`).
 
 CI is configured to run the same test on Ubuntu Chromium. If Chromium cannot be

@@ -251,14 +251,15 @@ password ever requested.
 6. Refresh one window while the chat is active.
    Expected: the match resumes from the durable state, not a new partner.
 
-### 6.3 Play Connect 4
+### 6.3 Play Connect 4 or Tic Tac Toe
 
 1. Open the game control in the chat.
 2. Send an invite from Window A.
 3. Accept it in Window B.
-4. Take turns clicking a column.
+4. Take turns clicking a column, or a square for Tic Tac Toe.
    Expected: the board is server-authoritative; the client never sends a board,
-   an illegal column is rejected, and a turn has a 120-second deadline.
+   an illegal column or taken square is rejected, and a turn has a 120-second
+   deadline.
 5. Finish the game (win or draw) or leave.
    Expected: the result is stored; leaving or ending the chat abandons the game.
    The invite expires after 60 seconds, and an expired board does not block a

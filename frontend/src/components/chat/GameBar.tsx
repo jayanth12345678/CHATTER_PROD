@@ -5,6 +5,7 @@ import {
   Heart,
   HelpCircle,
   ListChecks,
+  Pencil,
   Sparkles,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -25,7 +26,8 @@ function modeIcon(mode: TodMode) {
  * The quiet, always-available game strip above the messages. Truth or Dare
  * never takes over the chat: the panel holds the vote, the prompt and the
  * answer, while this strip keeps the current turn and an end button one tap
- * away. Connect 4 keeps its existing board summary.
+ * away. Connect 4 and Tic Tac Toe keep their existing board summary; a finished
+ * Tic Tac Toe board stays one tap away without reopening over the chat.
  */
 export function GameBar({
   game,
@@ -57,12 +59,14 @@ export function GameBar({
   const tl = game?.game === "two_lies" ? game.two_lies ?? null : null;
   const nhie =
     game?.game === "never_have_i_ever" ? game.never_have_i_ever ?? null : null;
+  const ttt = game?.game === "tic_tac_toe" ? game : null;
 
   useEffect(() => {
     setPending(null);
   }, [
     game?.game_id,
     game?.status,
+    game?.moves,
     tod?.phase,
     tod?.round,
     tod?.round_mode,
@@ -86,7 +90,9 @@ export function GameBar({
         ? "One Truth, Two Lies"
         : nhie
           ? "Never Have I Ever"
-          : "Connect 4";
+          : ttt
+            ? "Tic Tac Toe"
+            : "Connect 4";
   const tone = tod
     ? todToneLabel(tod.tone)
     : nhie
@@ -189,6 +195,29 @@ export function GameBar({
     );
   }
 
+  if (ttt && (game.status === "won" || game.status === "draw")) {
+    const headline =
+      game.status === "draw"
+        ? "a draw"
+        : game.winner_session_id === selfId
+          ? "you won"
+          : `${partnerName} won`;
+    return (
+      <div className="game-invite is-active is-complete" role="status">
+        <Pencil size={15} aria-hidden />
+        <span className="game-invite-copy">
+          Tic Tac Toe · {headline} · {game.moves}{" "}
+          {game.moves === 1 ? "mark" : "marks"}
+        </span>
+        <span className="game-invite-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+            View board
+          </button>
+        </span>
+      </div>
+    );
+  }
+
   if (game.status === "invited") {
     return (
       <div className="game-invite" role="status">
@@ -200,6 +229,8 @@ export function GameBar({
           <ListChecks size={15} aria-hidden />
         ) : nhie ? (
           <Heart size={15} aria-hidden />
+        ) : ttt ? (
+          <Pencil size={15} aria-hidden />
         ) : (
           <Gamepad2 size={15} aria-hidden />
         )}
@@ -258,11 +289,17 @@ export function GameBar({
   if (!tod && !rgf && !tl && !nhie) {
     return (
       <div className="game-invite is-active" role="status">
-        <Gamepad2 size={15} aria-hidden />
+        {ttt ? (
+          <Pencil size={15} aria-hidden />
+        ) : (
+          <Gamepad2 size={15} aria-hidden />
+        )}
         <span className="game-invite-copy">
-          Connect 4 ·{" "}
+          {ttt ? "Tic Tac Toe" : "Connect 4"} ·{" "}
           {game.turn_session_id === selfId
-            ? "your turn"
+            ? ttt
+              ? "your turn to draw"
+              : "your turn"
             : `${partnerName}'s turn`}
         </span>
         <span className="game-invite-actions">

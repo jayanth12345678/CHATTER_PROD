@@ -1,4 +1,4 @@
-"""SQL for in-chat games. Rules live in `app.games.connect4`."""
+"""SQL for in-chat games. Rules live in `app.games`."""
 
 from __future__ import annotations
 
@@ -100,8 +100,8 @@ class GameRepository:
         Two Lies stores topics, written statements and guesses, and Never Have
         I Ever stores prompts and answers. When the room closes there is no
         game left to reconnect to, so those states are dropped rather than
-        kept. Connect 4 keeps its board for the audit trail because it contains
-        no free text.
+        kept. Connect 4 and Tic Tac Toe keep their boards for the audit trail
+        because they contain no free text.
         """
         await self._db.execute(
             update(Game)

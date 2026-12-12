@@ -630,10 +630,17 @@ class GameIdPayload(BaseModel):
 
 
 class GameMovePayload(BaseModel):
-    """A column is the only move a client can make. It never sends a board."""
+    """A column is the only Connect 4 move a client can make. It never sends a board."""
 
     game_id: UUID
     column: int = Field(strict=True, ge=0, le=6)
+
+
+class GameCellPayload(BaseModel):
+    """A square is the only Tic Tac Toe move a client can make."""
+
+    game_id: UUID
+    cell: int = Field(strict=True, ge=0, le=8)
 
 
 class GameDrawPayload(BaseModel):
@@ -698,9 +705,9 @@ class GameAnswerPayload(BaseModel):
 
 
 class GameView(BaseModel):
-    """Authoritative game state. Connect 4 uses `board`; Truth or Dare uses
-    `truth_or_dare`; Red Flag / Green Flag uses `red_green_flag`; One Truth,
-    Two Lies uses `two_lies`; Never Have I Ever uses `never_have_i_ever`."""
+    """Authoritative game state. Connect 4 and Tic Tac Toe use `board`; Truth or
+    Dare uses `truth_or_dare`; Red Flag / Green Flag uses `red_green_flag`; One
+    Truth, Two Lies uses `two_lies`; Never Have I Ever uses `never_have_i_ever`."""
 
     game_id: UUID
     game: GameType
@@ -790,6 +797,7 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "game.accept": GameIdPayload,
     "game.decline": GameIdPayload,
     "game.move": GameMovePayload,
+    "game.cell": GameCellPayload,
     "game.vote": GameVotePayload,
     "game.flag": GameFlagPayload,
     "game.write": GameWritePayload,
@@ -818,6 +826,7 @@ ACKED_EVENTS = frozenset(
         "game.accept",
         "game.decline",
         "game.move",
+        "game.cell",
         "game.vote",
         "game.flag",
         "game.write",

@@ -26,6 +26,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Retention | ✅ | daily in-process sweep + CLI/dry run; matches/messages 30 days, reports 180, ended sessions 30, Spark 7 days |
 | Saved connections + streaks | ✅ v1 | private mutual keep, 3-link cap, online ring, UTC shared streak, report freeze/block sever |
 | Connect 4 | ✅ v1 | server-authoritative board, invite/accept/decline/move/leave, reconnect, turn timer, match-bound |
+| Tic Tac Toe | ✅ v1 | server-authoritative 9-cell board, host X / guest O, `game.cell`, turn timer, reconnect, match-bound |
 | Truth or Dare | ✅ v2 | 5-second custom/curated vote, taker chooses truth/dare, alternating giver/taker prompts, in-panel Q&A, 72-card deck, auto-erase on end |
 | Red Flag / Green Flag | ✅ v1 | 6 statements × 10 s, private simultaneous red/green call, hidden-answer presence, match % at the end, auto-erase |
 | One Truth, Two Lies | ✅ v1 | 5 rounds, truth/lie/lie writing, server shuffle, hidden truth, one guess each, endless-score recap, auto-erase |
@@ -35,7 +36,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Kill switches | ✅ | chat, matching, connections, games; safety actions never gated |
 | Observability | ✅ | `/health/*`, `/status`, token-protected `/metrics`, JSON logs, optional Sentry |
 | Backup / restore | ✅ | `ops/backup.ps1`, `ops/restore-drill.ps1`, verified drill |
-| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Truth or Dare v2/Red Flag Green Flag/One Truth Two Lies/Never Have I Ever/report/end; CI job configured |
+| Two-browser E2E | ✅ | Playwright match/chat/Connect 4/Tic Tac Toe/Truth or Dare v2/Red Flag Green Flag/One Truth Two Lies/Never Have I Ever/report/end; CI job configured |
 | Load test | ✅ | documented local breaking point at 500–600 sockets |
 | Daily retention | ✅ | in-process daily sweep + manual CLI/dry run |
 | Campus/city launch seed | 📋 | operational checklist in `docs/RUNBOOK.md`; real invited people only |
@@ -45,6 +46,55 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Tic Tac Toe
+
+**Goal:** a sixth in-chat game where two people play a precise, hand-drawn Tic
+Tac Toe board from their own side, without adding a second chat surface or a
+ranked mode.
+
+**What shipped:**
+
+- **Server-authoritative nine squares.** `backend/app/games/tic_tac_toe.py` owns
+  the empty board, cell validation, the eight winning lines, draw detection and
+  the untrusted-JSON board parser. The host is X and moves first; the guest is
+  O. A client can send only one square, never a board or a winner.
+- **New `game.cell` event.** `{"game_id":"uuid","cell":0}` is strict-validated
+  (0–8, no booleans) and registered in `PAYLOAD_MODELS` and `ACKED_EVENTS`.
+  Connect 4 keeps `game.move` and its column contract unchanged. Accepted moves
+  publish `game.state`; a win or draw also publishes `game.result` with
+  `reason:"finished"`.
+- **The existing lifecycle carries it.** Invite/accept/decline/leave, the
+  60-second invite expiry, the 120-second `GAME_TURN_SECONDS` deadline, the
+  maintenance sweep, match-end abandonment and reconnect snapshots all work for
+  Tic Tac Toe. No migration: `games.board` already exists and `game_type` is a
+  non-native VARCHAR(32).
+- **A hand-drawn board.** The modal uses an accessible nine-button SVG board with
+  a lightly inked squiggle grid, a two-stroke pencil X that draws on, a neat
+  single-stroke O, an optimistic pending mark, a ghost preview on hover, a
+  player/turn strip and a highlighter swipe across the winning line. Win/draw
+  headlines, the turn clock and per-cell labels are announced; reduced-motion
+  users get the finished marks immediately.
+- **Quiet integration.** One chat-menu entry, one compact strip (turn to draw,
+  `Open board`, `Leave`), and a finished strip (`View board`, `Play again`) keep
+  the board one tap away without taking over the chat. Report/block stay in the
+  chat menu; the game stays optional and unranked.
+
+**Verified locally (2026-12-12):**
+
+- `ruff check app tests` clean.
+- Pure rules: **13 passed** (`tests/test_tic_tac_toe_rules.py`).
+- Two-session realtime: **2 passed** (`tests/test_tic_tac_toe_realtime.py`) —
+  invite/accept, host-first turns, wrong-turn and taken-cell rejection,
+  reconnect board restore, win/result, a closed board, and a forced-deadline
+  abandonment.
+- Full backend suite: **244 passed** against real Postgres `5434` + Redis `6380`.
+- `npm run build` passes.
+- Playwright two-browser E2E: **2 passed (1.2 m)**, including a full Tic Tac
+  Toe board from both sides, wrong-turn rejection, an X-line win, the winning
+  cells/swipe and reopening the finished board from the compact strip.
 
 ---
 

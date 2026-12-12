@@ -133,7 +133,8 @@ browsers.
 1. Onboard both windows, then click **Start / Find someone** in each.
 2. Both should land in the same match. Send messages both ways.
 3. Open the **game control** → invite → accept in the other window → play
-   Connect 4. The board is server-authoritative; turns time out after 120s.
+   Connect 4 or Tic Tac Toe. Both boards are server-authoritative; turns time
+   out after 120s.
 4. Open the chat header **options menu** → **Report** then **Block**.
    Expected: the match ends for both, and the pair cannot be re-matched.
 5. End a chat from the menu. Expected: both sides return to the lobby and any

@@ -64,10 +64,11 @@ Rules:
 | `chat.report` | `{"category":"...", "note":"...", "block":true\|false}` | yes | Ends the match, saves a moderation report, optionally blocks. |
 | `chat.block` | `{}` | yes | Ends the match and blocks the partner from future pairing. |
 | `vibe.rate` | `{"match_id":"uuid", "verdict":"would"\|"unsure"\|"no", "tags":["funny","kind"]}` | yes | Post-chat note. `tags` is optional, 0–2 curated slugs. Idempotent per match. |
-| `game.invite` | `{"game":"connect4"\|"truth_or_dare"\|"red_green_flag"\|"two_lies"\|"never_have_i_ever", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/board per match. `tone` is required for Truth or Dare and Never Have I Ever and must be absent for Connect 4, Red Flag / Green Flag and One Truth, Two Lies. |
-| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the board. Connect 4 gives the host the first move. Truth or Dare starts a 5-second format vote. Red Flag / Green Flag opens its first 10-second statement. One Truth, Two Lies opens the first writing round. Never Have I Ever deals its first prompt. |
+| `game.invite` | `{"game":"connect4"\|"tic_tac_toe"\|"truth_or_dare"\|"red_green_flag"\|"two_lies"\|"never_have_i_ever", "tone":"cozy"\|"playful"\|"bold"}` | yes | Offers a game inside the active chat. One open invite/game per match. `tone` is required for Truth or Dare and Never Have I Ever and must be absent for Connect 4, Tic Tac Toe, Red Flag / Green Flag and One Truth, Two Lies. |
+| `game.accept` | `{"game_id":"uuid"}` | yes | Only the invited guest; starts the game. Connect 4 and Tic Tac Toe give the host the first move. Truth or Dare starts a 5-second format vote. Red Flag / Green Flag opens its first 10-second statement. One Truth, Two Lies opens the first writing round. Never Have I Ever deals its first prompt. |
 | `game.decline` | `{"game_id":"uuid"}` | yes | Only the invited guest; closes the invite without touching the chat. |
 | `game.move` | `{"game_id":"uuid", "column":0}` | yes | Connect 4 only. Column 0–6. The server owns the board, turn order and win detection. |
+| `game.cell` | `{"game_id":"uuid", "cell":0}` | yes | Tic Tac Toe only. Cell 0–8 in reading order. The server owns the board, turn order and win detection. |
 | `game.vote` | `{"game_id":"uuid", "format":"custom"\|"curated"}` | yes | Truth or Dare only, during `mode_vote`. Each person votes once and cannot change it. Both the same wins; different votes are decided by whoever voted first. A lone vote wins at the deadline; no votes means `curated`. |
 | `game.flag` | `{"game_id":"uuid", "choice":"red"\|"green"}` | yes | Red Flag / Green Flag only, during `voting`. Each person locks one private choice per statement. Repeating the same choice is idempotent; changing it is rejected. The choice is never echoed to the partner. When both are in, the server advances immediately. |
 | `game.write` | `{"game_id":"uuid", "statements":["truth","lie","lie"]}` | yes | One Truth, Two Lies only, during `writing`. Exactly three text statements, each 2–90 characters after trimming. The first entry is the writer's truth and the other two are lies; the server shuffles the display order before the partner sees them. Empty, duplicate, link/handle/contact text is rejected. One submission per round, no edits. |
@@ -92,7 +93,7 @@ Rules:
 | Event | Payload | Notes |
 |---|---|---|
 | `hello.ack` | `{server_time, session:{display_name,id}, consent_current, active_match?}` | Sent after a valid `hello`. `active_match` is a snapshot when a match survived a disconnect and includes `game?` when a board is still open. If there is no active match but the session is still waiting in the queue, a `queue.joined` event follows. |
-| `match.resumed` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...], game?}` | Sent right after `hello.ack` when the session had an active match. Messages are the last 50, oldest first. `game` is present when a Connect 4 invite or board is still open. |
+| `match.resumed` | `{match_id, partner:{display_name, online, vibe}, context?, started_at, messages:[...], game?}` | Sent right after `hello.ack` when the session had an active match. Messages are the last 50, oldest first. `game` is present when an in-chat game invite or board is still open. |
 | `pong` | `{server_time}` | Reply to `ping`. |
 | `ack` | `{for, accepted, server_ts}` | Echo of the client seq. |
 | `queue.joined` | `{position, queued_at, online_count}` | Sent in reply to `queue.join` when no partner was found yet, or after `hello.ack` when a reconnect found the session still waiting in the queue. |
@@ -106,8 +107,8 @@ Rules:
 | `spark.created` | `{match_id, partner:{display_name}, expires_at}` | Mutual yes. Sent to both people; a one-sided yes sends nothing. |
 | `connection.ready` | `{connection_id, match_id, partner:{display_name}}` | Both people kept the Spark. Sent to both user channels; the lobby can now show the saved link. `match_id` is the Spark's source match. |
 | `game.invited` | `GameView` | A fresh invite. Both people receive it; the guest can accept or decline. |
-| `game.started` | `GameView` | The guest accepted. Connect 4 starts the board; Truth or Dare enters `mode_vote`; Red Flag / Green Flag opens its first 10-second statement; One Truth, Two Lies opens its first writing round; Never Have I Ever opens its first answering round. |
-| `game.state` | `GameView` | A vote, format lock, truth/dare choice, card, prompt, answer, pass, flag choice, statement set, guess, Never Have I Ever answer or next-prompt action, or timeout was accepted. Both people receive the new state. A Red Flag / Green Flag state never carries either person's choice for the open statement, a One Truth, Two Lies writing state never carries either person's sentences, and a Never Have I Ever answering state never carries either person's answer. |
+| `game.started` | `GameView` | The guest accepted. Connect 4 and Tic Tac Toe start their board with the host to move; Truth or Dare enters `mode_vote`; Red Flag / Green Flag opens its first 10-second statement; One Truth, Two Lies opens its first writing round; Never Have I Ever opens its first answering round. |
+| `game.state` | `GameView` | A column or cell, vote, format lock, truth/dare choice, card, prompt, answer, pass, flag choice, statement set, guess, Never Have I Ever answer or next-prompt action, or timeout was accepted. Both people receive the new state. A Red Flag / Green Flag state never carries either person's choice for the open statement, a One Truth, Two Lies writing state never carries either person's sentences, and a Never Have I Ever answering state never carries either person's answer. |
 | `game.nudged` | `{game_id, by_session_id}` | Truth or Dare only. A nudge from the other person; clients ignore their own. |
 | `game.result` | `GameView` plus `reason` (`finished`, `declined`, `left`, `timeout`, `expired`, `error`) | The game closed or completed. Custom prompts and answers are already scrubbed from the stored state. The conversation continues. |
 | `presence.update` | `{online, grace_seconds}` | The stranger lost or regained their socket. |
@@ -116,7 +117,7 @@ Rules:
 
 ### GameView
 
-Common shape for both games (Connect 4 example):
+Common shape for all in-chat games (Connect 4 example):
 
 ```json
 {
@@ -141,15 +142,28 @@ Common shape for both games (Connect 4 example):
 
 `status` is `invited`, `active`, `won`, `draw`, `declined`, `abandoned` or
 `completed` (Truth or Dare, Red Flag / Green Flag, One Truth, Two Lies and
-Never Have I Ever). The client never sends a board, prompt text for a dealt
-card, a flag choice, two-lies statement text for someone else, a Never Have I
-Ever answer for the partner, or a winner.
+Never Have I Ever). `won` and `draw` close a board game (Connect 4 or Tic Tac
+Toe); `completed` closes a cooperative game. The client never sends a board,
+prompt text for a dealt card, a flag choice, two-lies statement text for someone
+else, a Never Have I Ever answer for the partner, or a winner.
 
 #### Connect 4
 
 `board` is 42 integers, row-major from the bottom row: index `row * 7 + column`,
 `0` empty, `1` host, `2` guest. `truth_or_dare`, `red_green_flag`, `two_lies` and
 `never_have_i_ever` are `null`.
+
+#### Tic Tac Toe
+
+`board` is 9 integers in reading order: index `row * 3 + column`, `0` empty,
+`1` host (X), `2` guest (O). The host draws first. `winner_session_id` carries
+the winner of a `won` board; it is `null` for a draw. `truth_or_dare`,
+`red_green_flag`, `two_lies` and `never_have_i_ever` are `null`.
+
+Every move is one `game.cell` with a single square. The server rejects an
+occupied square with `GAME_CELL_TAKEN`, rejects a move by the person whose turn
+it is not with `GAME_NOT_YOUR_TURN`, and detects three in a row or a full-board
+draw. The client can request a square, never a winner or a board.
 
 #### Truth or Dare
 
@@ -567,8 +581,9 @@ render immediately and are replaced when the server echo arrives.
 | `GAME_ALREADY_OPEN` | no | One invite or board is already open in this chat. |
 | `GAME_NOT_FOUND` | no | Board missing or not part of this session's match. |
 | `GAME_NOT_YOURS` | no | Only the invited guest can accept or decline. |
-| `GAME_NOT_YOUR_TURN` | no | The other person is the giver or taker this turn. |
+| `GAME_NOT_YOUR_TURN` | no | The other person is the giver, taker or board player this turn. |
 | `GAME_COLUMN_FULL` | no | That column has no empty cell. |
+| `GAME_CELL_TAKEN` | no | That Tic Tac Toe square already has a mark. |
 | `GAME_TIMED_OUT` | no | The turn deadline passed; the board closed. |
 | `GAME_EXPIRED` | no | The invite window passed; ask again. |
 | `GAME_PHASE` | no | That action does not belong to the current phase. |
@@ -685,22 +700,25 @@ streak never affects matching, safety, or access, and the UI never shows guilt c
 
 ## 9. In-chat games
 
-Connect 4 is optional and belongs to one active match. It never becomes a second
-chat surface: the board is a modal and the composer stays available underneath.
+In-chat games are optional and belong to one active match. They never become a
+second chat surface: the board is a modal and the composer stays available
+underneath.
 
-1. `game.invite` creates one `invited` board per match with a 60-second expiry.
-   An existing open board returns `GAME_ALREADY_OPEN`.
+1. `game.invite` creates one `invited` game per match with a 60-second expiry.
+   An existing open game returns `GAME_ALREADY_OPEN`.
 2. Only the invited guest can `game.accept` or `game.decline`. Accepting starts
-   the board with the host to move; declining closes it silently.
-3. `game.move` sends a column, never a board. The server drops the disc, rejects
-   a full column, checks win/draw, and flips the turn. A client cannot claim a win.
+   the game; declining closes it silently.
+3. Connect 4 and Tic Tac Toe send a move, never a board. `game.move` drops a
+   disc into a column; `game.cell` claims a square. The server validates the
+   turn, rejects a full column or taken square, checks win/draw, and flips the
+   turn. A client cannot claim a win.
 4. Each turn has `GAME_TURN_SECONDS` (default 120). On expiry the board is
    abandoned with `reason:"timeout"`; the conversation is untouched.
-5. Any participant can `game.leave`. A finished, declined or abandoned board can
-   be replaced by a fresh invite. A new match always starts without a board.
-6. Ending the match abandons an open board. A reconnect restores an open board in
-   `hello.ack.active_match.game` and `match.resumed.game`; expired boards are
-   closed instead of restored.
+5. Any participant can `game.leave`. A finished, declined or abandoned game can
+   be replaced by a fresh invite. A new match always starts without a game.
+6. Ending the match abandons an open game. A reconnect restores an open invite
+   or board in `hello.ack.active_match.game` and `match.resumed.game`; expired
+   games are closed instead of restored.
 7. Games are unranked, unrated and never create a Spark or connection.
 
 ### Truth or Dare

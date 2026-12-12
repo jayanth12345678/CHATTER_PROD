@@ -1,5 +1,5 @@
-"""In-chat games: Connect 4, Truth or Dare, Red Flag / Green Flag, Two Lies and
-Never Have I Ever.
+"""In-chat games: Connect 4, Tic Tac Toe, Truth or Dare, Red Flag / Green Flag,
+Two Lies and Never Have I Ever.
 
 The chat never yields control: an invite is a normal event, a decline leaves the
 conversation untouched, and a game is a panel the pair can close. Every action
@@ -9,7 +9,14 @@ invent a prompt card, read the partner's private choice, or skip the clock.
 A game is bound to one match and is abandoned when the conversation ends. It is
 never rated and never creates a connection; the Spark flow stays separate.
 
-Connect 4 is a board. Truth or Dare is a shared round game:
+Connect 4 and Tic Tac Toe are turn-based boards. The server owns the board,
+turn order, win detection and turn clock; the client only sends a column or a
+square:
+
+    Connect 4:  drop a disc in one of seven columns
+    Tic Tac Toe: claim one of nine squares
+
+Truth or Dare is a shared round game:
 
     mode_vote -> choosing -> giving -> answering -> next round
 
@@ -67,6 +74,7 @@ from app.db.redis import get_redis
 from app.games import connect4
 from app.games import never_have_i_ever as nhie
 from app.games import red_green_flag as rgf
+from app.games import tic_tac_toe as ttt
 from app.games import truth_or_dare as tod
 from app.games import two_lies as tl
 from app.models.enums import GameStatus, GameType, MatchStatus
@@ -276,6 +284,14 @@ class GameService:
         game.expires_at = None
         if game.game_type == GameType.CONNECT4:
             game.board = connect4.empty_board()
+            game.moves = 0
+            game.turn_session_id = game.host_session_id
+            game.turn_deadline_at = now + timedelta(
+                seconds=self._settings.game_turn_seconds
+            )
+        elif game.game_type == GameType.TIC_TAC_TOE:
+            # The host draws first, matching Connect 4's turn order.
+            game.board = ttt.empty_board()
             game.moves = 0
             game.turn_session_id = game.host_session_id
             game.turn_deadline_at = now + timedelta(
@@ -694,24 +710,10 @@ class GameService:
         game_id: uuid.UUID,
         column: int,
     ) -> Game:
-        self._assert_enabled()
-        await self._action_limit(session)
-        game = await self._participant_game(db, session, game_id, lock=True)
-        if game.game_type != GameType.CONNECT4:
-            raise self._unavailable()
-        if game.status != GameStatus.ACTIVE:
-            raise self._unavailable()
-        now = now_utc()
-        if game.turn_deadline_at is not None and game.turn_deadline_at <= now:
-            await self._abandon(game, db, reason="timeout", now=now)
-            raise AppError(
-                "GAME_TIMED_OUT", "That turn timed out.", status_code=409
-            )
-        if game.turn_session_id != session.id:
-            raise AppError(
-                "GAME_NOT_YOUR_TURN", "It is the other player's turn.", status_code=409
-            )
-
+        """Drop one Connect 4 disc. The board and turn order stay server-side."""
+        game, now = await self._board_turn(
+            db, session, game_id, GameType.CONNECT4
+        )
         board = connect4.board_from_payload(game.board)
         if board is None:
             logger.error(
@@ -735,33 +737,50 @@ class GameService:
                 status_code=409,
             ) from exc
 
-        game.board = next_board
-        game.moves += 1
-        champion = connect4.winner(next_board)
-        if champion is not None:
-            game.status = GameStatus.WON
-            game.winner_session_id = (
-                game.host_session_id if champion == connect4.HOST else game.guest_session_id
+        self._apply_board_move(
+            game, next_board, connect4.winner(next_board), now
+        )
+        await db.commit()
+        await self._publish(game.match_id, "game.state", self._view(game))
+        if game.status in (GameStatus.WON, GameStatus.DRAW):
+            await self._publish(
+                game.match_id,
+                "game.result",
+                {**self._view(game), "reason": "finished"},
             )
-            game.turn_session_id = None
-            game.turn_deadline_at = None
-            game.ended_at = now
-        elif connect4.board_full(next_board):
-            game.status = GameStatus.DRAW
-            game.winner_session_id = None
-            game.turn_session_id = None
-            game.turn_deadline_at = None
-            game.ended_at = now
-        else:
-            game.turn_session_id = (
-                game.guest_session_id
-                if session.id == game.host_session_id
-                else game.host_session_id
-            )
-            game.turn_deadline_at = now + timedelta(
-                seconds=self._settings.game_turn_seconds
-            )
+        return game
 
+    async def play_cell(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        cell: int,
+    ) -> Game:
+        """Claim one Tic Tac Toe square. A client can never send a winner."""
+        game, now = await self._board_turn(
+            db, session, game_id, GameType.TIC_TAC_TOE
+        )
+        board = ttt.board_from_payload(game.board)
+        if board is None:
+            logger.error(
+                "stored tic tac toe board is malformed",
+                extra={"event": f"game_id={game.id}"},
+            )
+            await self._abandon(game, db, reason="error", now=now)
+            raise self._unavailable()
+
+        player = ttt.HOST if session.id == game.host_session_id else ttt.GUEST
+        try:
+            next_board = ttt.play(board, cell, player)
+        except ValueError as exc:
+            raise AppError(
+                "GAME_CELL_TAKEN",
+                "That square is already taken. Pick another.",
+                status_code=409,
+            ) from exc
+
+        self._apply_board_move(game, next_board, ttt.winner(next_board), now)
         await db.commit()
         await self._publish(game.match_id, "game.state", self._view(game))
         if game.status in (GameStatus.WON, GameStatus.DRAW):
@@ -956,7 +975,7 @@ class GameService:
         if game.status == GameStatus.INVITED:
             await self._abandon(game, db, reason="expired", now=now)
             return None
-        if game.game_type == GameType.CONNECT4:
+        if game.game_type in (GameType.CONNECT4, GameType.TIC_TAC_TOE):
             await self._abandon(game, db, reason="timeout", now=now)
             return None
         state = self._state_or_none(game)
@@ -1005,7 +1024,7 @@ class GameService:
                 )
                 continue
 
-            if game.game_type == GameType.CONNECT4:
+            if game.game_type in (GameType.CONNECT4, GameType.TIC_TAC_TOE):
                 game.status = GameStatus.ABANDONED
                 game.ended_at = now
                 game.turn_session_id = None
@@ -1412,6 +1431,73 @@ class GameService:
             game.match_id, "game.result", {**self._view(game), "reason": reason}
         )
 
+    async def _board_turn(
+        self,
+        db: AsyncSession,
+        session: AnonymousSession,
+        game_id: uuid.UUID,
+        expected: GameType,
+    ) -> tuple[Game, datetime]:
+        """Load an active board and enforce the turn before a move is applied.
+
+        An expired turn abandons the board first, so a late click can never
+        revive a board the clock already closed. Callers only decide how the
+        board itself changes.
+        """
+        self._assert_enabled()
+        await self._action_limit(session)
+        game = await self._participant_game(db, session, game_id, lock=True)
+        if game.game_type != expected or game.status != GameStatus.ACTIVE:
+            raise self._unavailable()
+        now = now_utc()
+        if game.turn_deadline_at is not None and game.turn_deadline_at <= now:
+            await self._abandon(game, db, reason="timeout", now=now)
+            raise AppError(
+                "GAME_TIMED_OUT", "That turn timed out.", status_code=409
+            )
+        if game.turn_session_id != session.id:
+            raise AppError(
+                "GAME_NOT_YOUR_TURN", "It is the other player's turn.", status_code=409
+            )
+        return game, now
+
+    def _apply_board_move(
+        self,
+        game: Game,
+        board: list[int],
+        champion: int | None,
+        now: datetime,
+    ) -> None:
+        """Store a validated board result and either close or flip the turn.
+
+        Both board modules use 1 for the host and 2 for the guest, and 0 for an
+        empty cell, so the win/draw/turn bookkeeping is identical.
+        """
+        game.board = board
+        game.moves += 1
+        if champion is not None:
+            game.status = GameStatus.WON
+            game.winner_session_id = (
+                game.host_session_id if champion == 1 else game.guest_session_id
+            )
+            game.turn_session_id = None
+            game.turn_deadline_at = None
+            game.ended_at = now
+        elif all(cell != 0 for cell in board):
+            game.status = GameStatus.DRAW
+            game.winner_session_id = None
+            game.turn_session_id = None
+            game.turn_deadline_at = None
+            game.ended_at = now
+        else:
+            mover_is_host = game.turn_session_id == game.host_session_id
+            game.turn_session_id = (
+                game.guest_session_id if mover_is_host else game.host_session_id
+            )
+            game.turn_deadline_at = now + timedelta(
+                seconds=self._settings.game_turn_seconds
+            )
+
     async def _participant_game(
         self,
         db: AsyncSession,
@@ -1542,6 +1628,8 @@ class GameService:
         never_have_i_ever: NeverHaveIEverView | None = None
         if game.game_type == GameType.CONNECT4:
             board = connect4.board_from_payload(game.board) or connect4.empty_board()
+        elif game.game_type == GameType.TIC_TAC_TOE:
+            board = ttt.board_from_payload(game.board) or ttt.empty_board()
         else:
             state = self._state_or_none(game)
             if state is not None and game.game_type == GameType.TRUTH_OR_DARE:
