@@ -1955,14 +1955,115 @@
   height: 3px;
 }
 
+.composer-dock {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
 .composer {
   display: flex;
   flex: none;
   align-items: flex-end;
   gap: 8px;
   padding: 9px 12px 11px;
-  border-top: 1px solid var(--line);
+  background: transparent;
+}
+
+.composer-end {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
   background: var(--surface);
+  color: var(--ink-mute);
+  transition:
+    border-color var(--fast) var(--ease),
+    background-color var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+.composer-end:hover {
+  border-color: color-mix(in srgb, var(--danger) 46%, var(--line));
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
+  color: var(--danger);
+  transform: translateY(-1px);
+}
+
+.composer-end:active {
+  transform: translateY(0);
+}
+
+.composer-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+
+.composer-suggestion-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--label) 30%, var(--line));
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--label) 7%, var(--surface));
+  color: var(--label);
+  font-family: var(--font-mono);
+  font-size: 7px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.composer-suggestion-text {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-suggestion-text:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.composer-suggestion-dismiss {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-mute);
+  transition:
+    background-color var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+
+.composer-suggestion-dismiss:hover {
+  background: var(--surface-soft);
+  color: var(--ink);
 }
 
 .composer-field {
@@ -2038,6 +2139,69 @@
 
 .composer-deck:active {
   transform: translateY(0);
+}
+
+.composer-games {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--mint) 20%, var(--surface));
+  color: var(--ink-soft);
+  transition:
+    border-color var(--fast) var(--ease),
+    background-color var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+.composer-games:hover {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--mint) 34%, var(--surface));
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+
+.composer-games:active {
+  transform: translateY(0);
+}
+
+.composer-games.is-live {
+  border-color: color-mix(in srgb, var(--success) 58%, var(--line));
+}
+
+.composer-games-badge {
+  position: absolute;
+  top: -9px;
+  right: -7px;
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}
+
+.composer-games-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--surface);
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 18%, transparent);
 }
 
 /* Conversation deck ------------------------------------------------------- */
@@ -3212,6 +3376,26 @@
 
   .composer {
     padding: 8px 9px 9px;
+  }
+
+  .composer-end {
+    width: 40px;
+    height: 40px;
+  }
+
+  .composer-suggestion {
+    align-items: flex-start;
+    gap: 6px;
+    padding: 7px 9px 0;
+  }
+
+  .composer-suggestion-text {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 10.5px;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 
   .composer-send {

@@ -42,6 +42,7 @@ import { DoodleDialog } from "./Doodle";
 import { GameBar } from "./GameBar";
 import { GameLibrary } from "./GameLibrary";
 import { IcebreakerDeck } from "./IcebreakerDeck";
+import { IcebreakerSuggestion } from "./IcebreakerSuggestion";
 import {
   NeverHaveIEverDialog,
   NhieToneDialog,
@@ -578,58 +579,96 @@ export function ChatConversation({
         ) : null}
       </div>
 
-      <form className="composer" onSubmit={submit}>
-        <div className="composer-field">
-          <textarea
-            ref={textareaRef}
-            className="composer-input"
-            rows={1}
-            value={draft}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              resize();
-              if (event.target.value.trim()) onTyping();
-              else onStopTyping();
-            }}
-            onKeyDown={onKeyDown}
-            onBlur={() => {
-              if (!draft.trim()) onStopTyping();
-            }}
-            placeholder={
-              !chatEnabled
-                ? "New messages are paused. You can still leave or report."
-                : connected
-                  ? `Message ${match.partner.display_name}…`
-                  : "Waiting for the line to come back…"
-            }
-            aria-label="Message"
-            maxLength={MAX_MESSAGE}
-            disabled={!chatEnabled}
-          />
-          {draft.length > MAX_MESSAGE - 200 ? (
-            <span className="composer-count">
-              {draft.length}/{MAX_MESSAGE}
-            </span>
+      <div className="composer-dock">
+        <IcebreakerSuggestion
+          active={messages.length === 0 && connected && chatEnabled}
+          matchId={match.matchId}
+          onUse={usePrompt}
+        />
+
+        <form className="composer" onSubmit={submit}>
+          <button
+            type="button"
+            className="composer-end"
+            onClick={onEnd}
+            aria-label="End chat"
+            title="End chat"
+          >
+            <DoorOpen size={16} aria-hidden />
+          </button>
+          <div className="composer-field">
+            <textarea
+              ref={textareaRef}
+              className="composer-input"
+              rows={1}
+              value={draft}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                resize();
+                if (event.target.value.trim()) onTyping();
+                else onStopTyping();
+              }}
+              onKeyDown={onKeyDown}
+              onBlur={() => {
+                if (!draft.trim()) onStopTyping();
+              }}
+              placeholder={
+                !chatEnabled
+                  ? "New messages are paused. You can still leave or report."
+                  : connected
+                    ? `Message ${match.partner.display_name}…`
+                    : "Waiting for the line to come back…"
+              }
+              aria-label="Message"
+              maxLength={MAX_MESSAGE}
+              disabled={!chatEnabled}
+            />
+            {draft.length > MAX_MESSAGE - 200 ? (
+              <span className="composer-count">
+                {draft.length}/{MAX_MESSAGE}
+              </span>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="composer-deck"
+            onClick={() => setDeckOpen(true)}
+            aria-label="Open conversation deck"
+            title="Conversation deck"
+          >
+            <Sparkles size={17} aria-hidden />
+          </button>
+          {gamesEnabled ? (
+            <button
+              type="button"
+              className={`composer-games${gameOpenable ? " is-live" : ""}`}
+              onClick={openGameLibrary}
+              aria-label={`Open games · ${formatDuration(elapsed)}${
+                gameOpenable ? " · game in progress" : ""
+              }`}
+              title={`Games · ${formatDuration(elapsed)}${
+                gameOpenable ? " · game in progress" : ""
+              }`}
+            >
+              <Gamepad2 size={17} aria-hidden />
+              <span className="composer-games-badge" aria-hidden>
+                {formatDuration(elapsed)}
+              </span>
+              {gameOpenable ? (
+                <span className="composer-games-dot" aria-hidden />
+              ) : null}
+            </button>
           ) : null}
-        </div>
-        <button
-          type="button"
-          className="composer-deck"
-          onClick={() => setDeckOpen(true)}
-          aria-label="Open conversation deck"
-          title="Conversation deck"
-        >
-          <Sparkles size={17} aria-hidden />
-        </button>
-        <button
-          type="submit"
-          className="composer-send"
-          disabled={!draft.trim() || !connected || !chatEnabled}
-          aria-label="Send message"
-        >
-          <ArrowUp size={20} aria-hidden />
-        </button>
-      </form>
+          <button
+            type="submit"
+            className="composer-send"
+            disabled={!draft.trim() || !connected || !chatEnabled}
+            aria-label="Send message"
+          >
+            <ArrowUp size={20} aria-hidden />
+          </button>
+        </form>
+      </div>
 
       <IcebreakerDeck
         open={deckOpen}

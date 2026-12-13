@@ -58,23 +58,46 @@ test("two anonymous people match, chat, play, and end safely", async ({
       await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(
         1,
       );
+      await expect(
+        page.getByRole("button", { name: "End chat", exact: true }),
+      ).toHaveCount(1);
+      await expect(page.getByRole("button", { name: /Open games/ })).toHaveCount(
+        1,
+      );
     }
+
+    // A single curated prompt sits above the composer until the first message.
+    const suggestion = a.getByRole("group", { name: "Icebreaker suggestion" });
+    await expect(suggestion).toBeVisible();
+    await expect(suggestion.locator(".composer-suggestion-text")).not.toHaveText(
+      "",
+    );
+    await expect(a.locator(".composer-games-badge")).toHaveText(
+      /^\d{2}:\d{2}$/,
+    );
 
     const body = `hello from the two-browser test ${suffix}`;
     await a.getByRole("textbox", { name: "Message" }).fill(body);
     await a.getByRole("button", { name: "Send message" }).click();
     await expect(b.getByRole("log")).toContainText(body);
     await expect(a.getByRole("log")).toContainText(body);
+    await expect(
+      a.getByRole("group", { name: "Icebreaker suggestion" }),
+    ).toHaveCount(0);
 
-    // Connect 4 is server-authoritative and lives inside the chat. The invite
+    // Connect 4 is server-authoritative and lives inside the chat. The gamepad
+    // beside the composer and the menu both open the same library. The invite
     // is accepted from the compact bar, then the host's first move reaches the
     // other browser.
-    await inviteGame(a, "Connect 4");
+    await a.getByRole("button", { name: /Open games/ }).click();
+    const library = a.getByRole("dialog", { name: "Pick a game" });
+    await library.getByRole("button", { name: "Connect 4" }).click();
     // The host waits in the compact invite bar; the full board only opens once
     // the other person accepts.
     await expect(
       a.getByText(`Connect 4 invite sent. Waiting for ${nameB}.`),
     ).toBeVisible();
+    await expect(a.locator(".composer-games.is-live")).toBeVisible();
     await expect(b.getByText(`${nameA} invited you to Connect 4.`)).toBeVisible();
     await b.getByRole("button", { name: "Accept" }).click();
     await expect(
@@ -106,8 +129,8 @@ test("two anonymous people match, chat, play, and end safely", async ({
 
     // Close the board so the pair can open the second game. A board is
     // optional and closing it never touches the conversation.
-    const library = await openGameLibrary(a);
-    await library.getByRole("button", { name: "Open Connect 4" }).click();
+    const boardLibrary = await openGameLibrary(a);
+    await boardLibrary.getByRole("button", { name: "Open Connect 4" }).click();
     await a
       .getByRole("dialog")
       .getByRole("button", { name: "Leave game" })

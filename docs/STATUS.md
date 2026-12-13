@@ -20,6 +20,7 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | Onboarding | ✅ | one-screen quick start: name, 18+, house rules; optional vibe/preferences |
 | Conversation Deck (icebreakers) | ✅ v1 | 36 curated prompts, 3 tones, session-required API, composer icon |
 | Quiet chat screen | ✅ | one header, one menu, one composer; safety drawer closed by default |
+| Composer dock | ✅ | one-tap End, gamepad with live chat timer, one icebreaker line until the first message |
 | Interests / vibe / intent | ✅ v1 | 16 curated interests, 5 intents, 5 moods; onboarding step; in match intro |
 | Match preferences + Safe Lane | ✅ v1 | mutual gender filter, opt-in fallback, report/block-aware Safe Lane priority |
 | Positive stamps + Spark | ✅ v1 | private would-again note, 2 curated stamps, mutual-only Spark with 7-day expiry |
@@ -48,6 +49,38 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Composer dock
+
+**Goal:** take the reference screenshots' quick actions without adding another
+toolbar row. The game, exit and first-line controls all live in the composer the
+chat already has.
+
+**What shipped:**
+
+- A gamepad button sits beside the composer. Its small badge shows the same
+  elapsed chat time as the header, and a green dot appears when a game is open.
+  Tapping it opens the existing **Pick a game** sheet; the menu entry still works.
+- A door button on the other side of the composer opens the existing **End this
+  chat?** confirmation. Ending is still never a single accidental tap, and the
+  menu item remains for people who look there first.
+- One curated **Icebreaker** line sits above the composer while the match has no
+  messages. Tapping it fills the composer and focuses the field; it never sends.
+  The X dismisses it, a new match resets it, and the first message removes it for
+  good. It uses the existing session-required deck endpoint.
+- Nothing was added to the message area. Report and Block remain first in the one
+  options menu; the safety drawer stays closed and one tap away.
+- No backend, WebSocket, schema, dependency or protocol change.
+
+**Verified:**
+
+- `npm run build` passes; `ruff check app tests` passes.
+- Playwright against the disposable API: `two-browser.spec.ts` **2 passed**,
+  `doodle.spec.ts` **1 passed**, `uno.spec.ts` **1 passed**.
+- Screenshots checked at 1440 px and 390 px: suggestion, gamepad timer badge,
+  active-game dot, end button, and the unchanged one-header/one-menu layout.
 
 ---
 
