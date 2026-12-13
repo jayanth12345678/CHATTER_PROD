@@ -51,6 +51,43 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 
 ---
 
+## Done this session — Game library sheet
+
+**Goal:** make all eight in-chat games discoverable in one scan without turning
+the options menu into a list of eight commands. The reference screenshots showed
+a categorised game picker; this takes the idea, not the dark theme.
+
+**What shipped:**
+
+- The chat menu now has one **Games** entry with an **In chat** chip when a
+  game is open. It opens a **Pick a game** sheet instead of eight inline items.
+- The sheet has **All / Talk / Play** filters, eight tinted icon tiles, a
+  one-line description and a short tag per game, and a direct invite on tap.
+  Truth or Dare and Never Have I Ever still route through their existing mood
+  pickers before the invite leaves.
+- If an invite or game is already open, the sheet leads with an **Already open**
+  banner and one **Open X** button. The other cards are locked so a second game
+  cannot be started by accident; the note keeps report/block in the chat menu.
+- The chat header now groups presence into a small Online/Reconnecting chip and
+  keeps the timer as quiet mono. No extra chrome, header rows or safety entry
+  points were added.
+- Safety is unchanged: Report and Block remain first in the same one-tap menu,
+  the safety panel is still a closed drawer, and Escape/close return to the chat.
+- Playwright helpers now open the shelf before choosing a game. No backend,
+  WebSocket, schema, dependency or protocol change.
+
+**Verified:**
+
+- `npm run build` passes.
+- Playwright against the disposable API: `two-browser.spec.ts` **2 passed**
+  (46.7 s + 7.2 s), `doodle.spec.ts` **1 passed** (15.7 s), `uno.spec.ts`
+  **1 passed** (23.8 s).
+- Screenshots checked at 1440 px and 390 px: open shelf, Talk filter, active
+  invite banner, and the compact header. The mobile sheet scrolls inside the
+  modal; tabs, cards and close stay reachable.
+
+---
+
 ## Done this session — Paper-and-ink visual refresh
 
 **Goal:** make the app feel younger and warmer without adding noise, layouts or

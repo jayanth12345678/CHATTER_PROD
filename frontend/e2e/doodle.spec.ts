@@ -51,7 +51,11 @@ test("two people draw, guess and finish a full game", async ({ browser }) => {
 
     // The host invites from the quiet menu; the guest accepts from the strip.
     await a.getByRole("button", { name: "Chat options" }).click();
-    await a.getByRole("menuitem", { name: "Play Guess the Drawing" }).click();
+    await a.getByRole("menuitem", { name: "Games" }).click();
+    await a
+      .getByRole("dialog", { name: "Pick a game" })
+      .getByRole("button", { name: "Guess the Drawing" })
+      .click();
     await expect(
       a.getByText(`Guess the Drawing invite sent. Waiting for ${nameB}.`),
     ).toBeVisible();

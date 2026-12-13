@@ -64,10 +64,14 @@ test("two browsers vote, play a full UNO hand, and land on the recap", async ({
     await expect(a.getByRole("log")).toBeVisible({ timeout: 30_000 });
     await expect(b.getByRole("log")).toBeVisible({ timeout: 30_000 });
 
-    // Host opens the game menu and sends the UNO invite. The compact strip is
-    // enough for the guest to accept; nothing covers the chat yet.
+    // Host opens the game library and sends the UNO invite. The compact strip
+    // is enough for the guest to accept; nothing covers the chat yet.
     await a.getByRole("button", { name: "Chat options" }).click();
-    await a.getByRole("menuitem", { name: "Play UNO" }).click();
+    await a.getByRole("menuitem", { name: "Games" }).click();
+    await a
+      .getByRole("dialog", { name: "Pick a game" })
+      .getByRole("button", { name: "UNO" })
+      .click();
     await expect(
       a.getByText(`UNO invite sent. Waiting for ${nameB}.`),
     ).toBeVisible();

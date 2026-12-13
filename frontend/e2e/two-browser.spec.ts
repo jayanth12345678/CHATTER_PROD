@@ -17,6 +17,17 @@ async function startAs(page: Page, name: string) {
   await page.getByRole("button", { name: "Start chatting" }).click();
 }
 
+async function openGameLibrary(page: Page) {
+  await page.getByRole("button", { name: "Chat options" }).click();
+  await page.getByRole("menuitem", { name: "Games" }).click();
+  return page.getByRole("dialog", { name: "Pick a game" });
+}
+
+async function inviteGame(page: Page, name: string) {
+  const library = await openGameLibrary(page);
+  await library.getByRole("button", { name }).click();
+}
+
 test("two anonymous people match, chat, play, and end safely", async ({
   browser,
 }) => {
@@ -58,8 +69,7 @@ test("two anonymous people match, chat, play, and end safely", async ({
     // Connect 4 is server-authoritative and lives inside the chat. The invite
     // is accepted from the compact bar, then the host's first move reaches the
     // other browser.
-    await a.getByRole("button", { name: "Chat options" }).click();
-    await a.getByRole("menuitem", { name: "Play Connect 4" }).click();
+    await inviteGame(a, "Connect 4");
     // The host waits in the compact invite bar; the full board only opens once
     // the other person accepts.
     await expect(
@@ -96,8 +106,8 @@ test("two anonymous people match, chat, play, and end safely", async ({
 
     // Close the board so the pair can open the second game. A board is
     // optional and closing it never touches the conversation.
-    await a.getByRole("button", { name: "Chat options" }).click();
-    await a.getByRole("menuitem", { name: "Open Connect 4" }).click();
+    const library = await openGameLibrary(a);
+    await library.getByRole("button", { name: "Open Connect 4" }).click();
     await a
       .getByRole("dialog")
       .getByRole("button", { name: "Leave game" })
@@ -107,8 +117,7 @@ test("two anonymous people match, chat, play, and end safely", async ({
     // Truth or Dare: the launcher sets a tone, both people vote on the format,
     // the guest chooses truth or dare first, the host gives the prompt, and the
     // answer stays inside the panel.
-    await a.getByRole("button", { name: "Chat options" }).click();
-    await a.getByRole("menuitem", { name: "Play Truth or Dare" }).click();
+    await inviteGame(a, "Truth or Dare");
     await expect(
       a.getByRole("dialog", { name: "Set the mood" }),
     ).toBeVisible();
@@ -205,10 +214,7 @@ test("two anonymous people match, chat, play, and end safely", async ({
     // Red Flag / Green Flag: both people read the same statement and lock a
     // private answer inside the panel. The partner only sees that an answer
     // arrived, never the choice. Six matching calls end at 100%.
-    await a.getByRole("button", { name: "Chat options" }).click();
-    await a
-      .getByRole("menuitem", { name: "Play Red Flag / Green Flag" })
-      .click();
+    await inviteGame(a, "Red Flag / Green Flag");
     await expect(
       a.getByText(/Red Flag \/ Green Flag invite sent\. Waiting for/),
     ).toBeVisible();
@@ -261,10 +267,7 @@ test("two anonymous people match, chat, play, and end safely", async ({
     // One Truth, Two Lies: both people write three statements at the same
     // time, the partner's set stays hidden until both are in, and each round
     // gives one guess at the other person's truth.
-    await a.getByRole("button", { name: "Chat options" }).click();
-    await a
-      .getByRole("menuitem", { name: "Play One Truth, Two Lies" })
-      .click();
+    await inviteGame(a, "One Truth, Two Lies");
     await expect(
       a.getByText(/One Truth, Two Lies invite sent\. Waiting for/),
     ).toBeVisible();
@@ -334,10 +337,7 @@ test("two anonymous people match, chat, play, and end safely", async ({
     // Never Have I Ever: a curated prompt is shown to both people, each answer
     // is private until both are locked in, then both reveal together and either
     // person can deal the next prompt. Three prompts keep the E2E short.
-    await a.getByRole("button", { name: "Chat options" }).click();
-    await a
-      .getByRole("menuitem", { name: "Play Never Have I Ever" })
-      .click();
+    await inviteGame(a, "Never Have I Ever");
     await expect(a.getByRole("dialog", { name: "Pick a vibe" })).toBeVisible();
     await a.getByRole("radio", { name: /Playful/ }).click();
     await a.getByRole("button", { name: "Send invite" }).click();
@@ -441,8 +441,7 @@ test("two people play a full Tic Tac Toe board", async ({ browser }) => {
     await expect(a.getByRole("log")).toBeVisible({ timeout: 30_000 });
     await expect(b.getByRole("log")).toBeVisible({ timeout: 30_000 });
 
-    await a.getByRole("button", { name: "Chat options" }).click();
-    await a.getByRole("menuitem", { name: "Play Tic Tac Toe" }).click();
+    await inviteGame(a, "Tic Tac Toe");
     await expect(
       a.getByText(`Tic Tac Toe invite sent. Waiting for ${nameB}.`),
     ).toBeVisible();

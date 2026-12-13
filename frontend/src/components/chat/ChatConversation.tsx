@@ -4,14 +4,8 @@ import {
   DoorOpen,
   Flag,
   Gamepad2,
-  Grid3x3,
-  Heart,
-  Layers2,
   Link2,
-  ListChecks,
   MoreHorizontal,
-  Paintbrush,
-  Pencil,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -46,6 +40,7 @@ import { Avatar } from "../Avatar";
 import { ConnectFourDialog } from "./ConnectFour";
 import { DoodleDialog } from "./Doodle";
 import { GameBar } from "./GameBar";
+import { GameLibrary } from "./GameLibrary";
 import { IcebreakerDeck } from "./IcebreakerDeck";
 import {
   NeverHaveIEverDialog,
@@ -187,6 +182,7 @@ export function ChatConversation({
   const [draft, setDraft] = useState(initialDraft ?? "");
   const [menuOpen, setMenuOpen] = useState(false);
   const [deckOpen, setDeckOpen] = useState(false);
+  const [gamesOpen, setGamesOpen] = useState(false);
   const [gameOpen, setGameOpen] = useState(false);
   const [todPickerOpen, setTodPickerOpen] = useState(false);
   const [nhiePickerOpen, setNhiePickerOpen] = useState(false);
@@ -217,38 +213,6 @@ export function ChatConversation({
   const gameOpenable = Boolean(
     liveGame && (liveGame.status === "invited" || liveGame.status === "active"),
   );
-  const openGameLabel =
-    liveGame?.game === "truth_or_dare"
-      ? liveGame.status === "invited"
-        ? "Truth or Dare invite"
-        : "Open Truth or Dare"
-      : liveGame?.game === "red_green_flag"
-        ? liveGame.status === "invited"
-          ? "Red Flag / Green Flag invite"
-          : "Open Red Flag / Green Flag"
-        : liveGame?.game === "two_lies"
-          ? liveGame.status === "invited"
-            ? "One Truth, Two Lies invite"
-            : "Open One Truth, Two Lies"
-          : liveGame?.game === "never_have_i_ever"
-            ? liveGame.status === "invited"
-              ? "Never Have I Ever invite"
-              : "Open Never Have I Ever"
-            : liveGame?.game === "guess_the_drawing"
-              ? liveGame.status === "invited"
-                ? "Guess the Drawing invite"
-                : "Open Guess the Drawing"
-              : liveGame?.game === "uno"
-                ? liveGame.status === "invited"
-                  ? "UNO invite"
-                  : "Open UNO"
-                : liveGame?.game === "tic_tac_toe"
-                  ? liveGame.status === "invited"
-                    ? "Tic Tac Toe invite"
-                    : "Open Tic Tac Toe"
-                  : liveGame?.status === "invited"
-                    ? "Connect 4 invite"
-                    : "Open Connect 4";
 
   useEffect(() => {
     // Accepting the invite publishes game.started for both people; opening the
@@ -304,64 +268,33 @@ export function ChatConversation({
 
   const openCurrentGame = () => {
     setMenuOpen(false);
+    setGamesOpen(false);
     onClearGameError();
     setGameOpen(true);
   };
 
-  const startConnectFour = () => {
+  const openGameLibrary = () => {
     setMenuOpen(false);
-    onClearGameError();
     setGameOpen(false);
-    onInviteGame("connect4");
+    onClearGameError();
+    setGamesOpen(true);
   };
 
-  const startTicTacToe = () => {
-    setMenuOpen(false);
+  const startGame = (gameType: GameType) => {
+    setGamesOpen(false);
     onClearGameError();
     setGameOpen(false);
-    onInviteGame("tic_tac_toe");
-  };
-
-  const startTruthOrDare = () => {
-    setMenuOpen(false);
-    onClearGameError();
-    setGameOpen(false);
-    setTodPickerOpen(true);
-  };
-
-  const startRedGreenFlag = () => {
-    setMenuOpen(false);
-    onClearGameError();
-    setGameOpen(false);
-    onInviteGame("red_green_flag");
-  };
-
-  const startTwoLies = () => {
-    setMenuOpen(false);
-    onClearGameError();
-    setGameOpen(false);
-    onInviteGame("two_lies");
-  };
-
-  const startNeverHaveIEver = () => {
-    setMenuOpen(false);
-    onClearGameError();
-    setGameOpen(false);
-    setNhiePickerOpen(true);
-  };
-
-  const startUno = () => {
-    setMenuOpen(false);
-    onClearGameError();
-    setGameOpen(false);
-    onInviteGame("uno");
-  };
-
-  const startGuessTheDrawing = () => {
-    setMenuOpen(false);
-    onClearGameError();
-    setGameOpen(false);
-    onInviteGame("guess_the_drawing");
+    // The two tone-led games ask for a mood before the invite leaves. Every
+    // other game can be invited in one tap.
+    if (gameType === "truth_or_dare") {
+      setTodPickerOpen(true);
+      return;
+    }
+    if (gameType === "never_have_i_ever") {
+      setNhiePickerOpen(true);
+      return;
+    }
+    onInviteGame(gameType);
   };
 
   useEffect(() => {
@@ -455,15 +388,23 @@ export function ChatConversation({
           <div className="convo-id">
             <h2>{match.partner.display_name}</h2>
             <span className="convo-sub">
-              <i
-                className={`presence-dot ${
-                  partnerOnline ? "is-online" : "is-waiting"
+              <span
+                className={`convo-status ${
+                  partnerOnline ? "is-online" : "is-away"
                 }`}
-                aria-hidden
-              />
-              {partnerOnline ? "Online" : "Reconnecting"}
+              >
+                <i
+                  className={`presence-dot ${
+                    partnerOnline ? "is-online" : "is-waiting"
+                  }`}
+                  aria-hidden
+                />
+                {partnerOnline ? "Online" : "Reconnecting"}
+              </span>
               <b aria-hidden>·</b>
-              {formatDuration(elapsed)}
+              <span className="convo-timer mono" title="Time in this chat">
+                {formatDuration(elapsed)}
+              </span>
               {match.connection ? (
                 <>
                   <b aria-hidden>·</b>
@@ -521,95 +462,17 @@ export function ChatConversation({
                   Block {match.partner.display_name}
                 </button>
                 {gamesEnabled ? (
-                  gameOpenable ? (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={openCurrentGame}
-                    >
-                      {liveGame?.game === "truth_or_dare" ? (
-                        <Sparkles size={15} aria-hidden />
-                      ) : liveGame?.game === "red_green_flag" ? (
-                        <Flag size={15} aria-hidden />
-                      ) : liveGame?.game === "two_lies" ? (
-                        <ListChecks size={15} aria-hidden />
-                      ) : liveGame?.game === "never_have_i_ever" ? (
-                        <Heart size={15} aria-hidden />
-                      ) : liveGame?.game === "guess_the_drawing" ? (
-                        <Paintbrush size={15} aria-hidden />
-                      ) : liveGame?.game === "uno" ? (
-                        <Layers2 size={15} aria-hidden />
-                      ) : liveGame?.game === "tic_tac_toe" ? (
-                        <Pencil size={15} aria-hidden />
-                      ) : (
-                        <Gamepad2 size={15} aria-hidden />
-                      )}
-                      {openGameLabel}
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={startConnectFour}
-                      >
-                        <Grid3x3 size={15} aria-hidden />
-                        Play Connect 4
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={startTicTacToe}
-                      >
-                        <Pencil size={15} aria-hidden />
-                        Play Tic Tac Toe
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={startGuessTheDrawing}
-                      >
-                        <Paintbrush size={15} aria-hidden />
-                        Play Guess the Drawing
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={startTruthOrDare}
-                      >
-                        <Sparkles size={15} aria-hidden />
-                        Play Truth or Dare
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={startRedGreenFlag}
-                      >
-                        <Flag size={15} aria-hidden />
-                        Play Red Flag / Green Flag
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={startTwoLies}
-                      >
-                        <ListChecks size={15} aria-hidden />
-                        Play One Truth, Two Lies
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={startNeverHaveIEver}
-                      >
-                        <Heart size={15} aria-hidden />
-                        Play Never Have I Ever
-                      </button>
-                      <button type="button" role="menuitem" onClick={startUno}>
-                        <Layers2 size={15} aria-hidden />
-                        Play UNO
-                      </button>
-                    </>
-                  )
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={openGameLibrary}
+                  >
+                    <Gamepad2 size={15} aria-hidden />
+                    Games
+                    {gameOpenable ? (
+                      <span className="chat-menu-live">In chat</span>
+                    ) : null}
+                  </button>
                 ) : null}
                 <span className="chat-menu-divider" aria-hidden />
                 <button
@@ -776,6 +639,18 @@ export function ChatConversation({
 
       {gamesEnabled ? (
         <>
+          <GameLibrary
+            open={gamesOpen}
+            partnerName={match.partner.display_name}
+            activeGame={gameOpenable ? liveGame : null}
+            onClose={() => {
+              setGamesOpen(false);
+              onClearGameError();
+            }}
+            onOpenActive={openCurrentGame}
+            onPick={startGame}
+          />
+
           <TodToneDialog
             open={todPickerOpen}
             partnerName={match.partner.display_name}
