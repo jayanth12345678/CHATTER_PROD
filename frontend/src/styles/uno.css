@@ -159,7 +159,7 @@
   font-family: var(--font-display);
   font-size: calc(var(--uno-card-w) * 0.5);
   font-variation-settings: "opsz" 72;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1;
   letter-spacing: -0.07em;
   color: var(--uno-face-deep);
@@ -310,7 +310,7 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: clamp(1.35rem, 3.6vw, 1.7rem);
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1.12;
   letter-spacing: -0.025em;
   color: var(--ink);
@@ -485,7 +485,7 @@
 .uno-recap-card strong {
   font-family: var(--font-display);
   font-size: 1.55rem;
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1;
   letter-spacing: -0.03em;
   color: var(--ink);
@@ -537,7 +537,7 @@
   margin: 6px 0 7px;
   font-family: var(--font-display);
   font-size: clamp(1.3rem, 3.4vw, 1.62rem);
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1.15;
   letter-spacing: -0.025em;
   color: var(--ink);
@@ -633,7 +633,7 @@
 .uno-vote-card strong {
   font-family: var(--font-display);
   font-size: 1.14rem;
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1.1;
   letter-spacing: -0.02em;
 }
@@ -811,7 +811,7 @@
   max-width: 32vw;
   font-family: var(--font-display);
   font-size: 0.94rem;
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1.2;
   letter-spacing: -0.015em;
   text-overflow: ellipsis;
@@ -940,7 +940,7 @@
   color: var(--ink);
   font-family: var(--font-display);
   font-size: clamp(88px, 19vw, 138px);
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1;
   letter-spacing: -0.07em;
   content: "UNO";
@@ -1168,7 +1168,7 @@
 .uno-action-bar.is-stack .uno-hint strong {
   font-family: var(--font-display);
   font-size: 1.02rem;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--danger);
 }
 
@@ -1223,7 +1223,7 @@
   min-width: 0;
   font-family: var(--font-display);
   font-size: 0.98rem;
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1.2;
   letter-spacing: -0.015em;
   color: var(--ink);

@@ -76,7 +76,7 @@ export function ConsentUpdate() {
           <h1>
             The house rules
             <br />
-            <span className="serif-italic">changed.</span>
+            <span className="display-accent">changed.</span>
           </h1>
           <p>
             Hi {me.session.display_name}. You accepted an earlier version of{" "}

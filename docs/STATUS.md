@@ -1,4 +1,4 @@
-# Status — 2026-12-12
+# Status — 2026-12-13
 
 This is the repo-local “where am I / what is left” file. It is intentionally short.
 The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HANDOFF.md`.
@@ -48,6 +48,37 @@ The full plan lives in `../../blueprint/`. The cross-repo handoff is `../../HAND
 | CI | ✅ | lint, unit, migration check, full integration, frontend build, Playwright E2E |
 | mypy / frontend tests | ⬜ | after the next feature slice |
 | Object storage / worker / push | ⬜ | not needed for launch slice |
+
+---
+
+## Done this session — Paper-and-ink visual refresh
+
+**Goal:** make the app feel younger and warmer without adding noise, layouts or
+features. Part one of the clarity pass: type and colour only.
+
+**What shipped:**
+
+- New display family: **Bricolage Grotesque Variable** replaces Fraunces. Chunky
+  at headline sizes, upright, and no longer “classy serif”. Display weights sit at
+  720–800; body copy stays 400–500 so small text reads light.
+- Deeper paper-and-ink palette: `#f9f1df` paper, `#16130c` ink, `#f6c445` yellow,
+  `#eb7a62` coral, `#a8dec1` mint, `#b5dcea` sky. Added `--label` (teal) and
+  `--coral-ink` (text-safe coral) semantic tokens. Christmas and midnight
+  palettes deepened to match.
+- Labels: eyebrows moved from mono to DM Sans 600 uppercase teal; mono is now
+  reserved for numbers, timers and receipts.
+- `.serif-italic` renamed `.display-accent`; it is upright Bricolage 800 in
+  coral, and dark ink inside `.hl` yellow highlights.
+- Landing, onboarding, chat, legal and game-table display headings moved to the
+  new family and weights; hard offset shadows use the ink token.
+- `theme-color` and the theme-switcher swatches match the new paper values.
+- `@fontsource/fraunces` removed, `@fontsource-variable/bricolage-grotesque`
+  added.
+
+**Verified:** `npm run build` passes; `ruff` clean (backend untouched); screenshots
+checked in classic, Christmas and midnight at desktop and 390 px, plus onboarding,
+legal, lobby and a real two-browser match. No extra dependencies, no schema/API/WS
+change, and no layout or safety affordance moved.
 
 ---
 

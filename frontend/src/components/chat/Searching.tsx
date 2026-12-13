@@ -52,7 +52,7 @@ export function Searching({
         <h1 id="search-title">
           Looking for someone
           <br />
-          <span className="serif-italic">on your wavelength.</span>
+          <span className="display-accent">on your wavelength.</span>
         </h1>
         <p>
           We pair people from the queue, one conversation at a time. You can

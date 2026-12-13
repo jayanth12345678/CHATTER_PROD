@@ -6,38 +6,45 @@
 :root {
   color-scheme: light;
 
-  --font-display: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-display: "Bricolage Grotesque Variable", "Archivo Black", "Arial Black",
+    "Segoe UI", system-ui, sans-serif;
   --font-sans: "DM Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
 
-  /* Paper + ink */
-  --bg: #f6f1e6;
-  --bg-deep: #efe7d6;
-  --surface: #fffdf7;
-  --surface-soft: #f0e9da;
-  --ink: #17160f;
-  --ink-soft: #46433a;
-  --ink-mute: #797468;
-  --line: rgba(23, 22, 15, 0.16);
-  --line-strong: #17160f;
+  /* Paper + ink. Deeper than the old pastel paper so type lands harder. */
+  --bg: #f9f1df;
+  --bg-deep: #f1e4cb;
+  --surface: #fffcf2;
+  --surface-soft: #f3e7d1;
+  --ink: #16130c;
+  --ink-soft: #3d382d;
+  --ink-mute: #696253;
+  --line: rgba(22, 19, 12, 0.2);
+  --line-strong: #16130c;
 
-  /* Sticker colours */
-  --accent: #ffd84d;
-  --accent-deep: #f2bf1f;
-  --on-accent: #17160f;
-  --coral: #ff9a73;
-  --mint: #b9efd0;
-  --lilac: #cfc0ff;
-  --sky: #bfe5ff;
-  --rose: #ffc4d6;
+  /* Sticker colours. Richer hues, still readable under dark ink. */
+  --accent: #f6c445;
+  --accent-deep: #dca218;
+  --on-accent: #16130c;
+  --coral: #eb7a62;
+  --coral-ink: #bf4033;
+  --coral-deep: #bf4033;
+  --mint: #a8dec1;
+  --lilac: #c9baf2;
+  --sky: #b5dcea;
+  --rose: #f4b7c6;
+  --label: #1f6b66;
+  --highlight: #f6c445;
+  --highlight-ink: #16130c;
 
   /* Meaning */
-  --danger: #c53a31;
-  --success: #1f7a4d;
-  --warning: #a86b00;
-  --focus: #2d63ff;
+  --danger: #bd3b30;
+  --success: #1c6b47;
+  --warning: #8a5c00;
+  --focus: #2f62e8;
 
   /* Depth */
+  --shadow-offset: #16130c;
   --shadow-hard: 4px 4px 0 var(--line-strong);
   --shadow-hard-sm: 3px 3px 0 var(--line-strong);
   --shadow-card: 0 1px 0 rgba(23, 22, 15, 0.04),
@@ -62,83 +69,96 @@
   --normal: 280ms;
 
   /* Theme texture */
-  --selection: #ffd84d;
-  --blob-a: rgba(255, 216, 77, 0.3);
-  --blob-b: rgba(185, 239, 208, 0.28);
-  --blob-c: rgba(207, 192, 255, 0.25);
+  --selection: #f6c445;
+  --blob-a: rgba(246, 196, 69, 0.34);
+  --blob-b: rgba(168, 222, 193, 0.3);
+  --blob-c: rgba(201, 186, 242, 0.28);
   --grain-opacity: 0.03;
 }
 
 :root[data-theme="christmas"] {
   color-scheme: light;
 
-  --bg: #f3f0e3;
-  --bg-deep: #e9e4d3;
+  --bg: #f7efdd;
+  --bg-deep: #ecdfc9;
   --surface: #fffdf4;
-  --surface-soft: #e9e3d1;
-  --ink: #17261c;
-  --ink-soft: #3d4a40;
-  --ink-mute: #68736b;
-  --line: rgba(23, 38, 28, 0.18);
-  --line-strong: #17261c;
+  --surface-soft: #ede2cd;
+  --ink: #14231a;
+  --ink-soft: #34443a;
+  --ink-mute: #626c63;
+  --line: rgba(20, 35, 26, 0.2);
+  --line-strong: #14231a;
 
-  --accent: #1e5c3e;
-  --accent-deep: #174b32;
+  --accent: #1c5a3c;
+  --accent-deep: #14442d;
   --on-accent: #fffaf0;
-  --coral: #e9554b;
+  --coral: #e0574c;
+  --coral-ink: #ae332b;
+  --coral-deep: #ae332b;
   --mint: #b8dfc4;
-  --lilac: #d9c9b5;
-  --sky: #dbe7dc;
+  --lilac: #ddcdb7;
+  --sky: #d8e5d9;
   --rose: #efc9c1;
+  --label: #8c3f2f;
+  --highlight: #e9c46a;
+  --highlight-ink: #14231a;
 
-  --danger: #b3272d;
-  --success: #1e5c3e;
-  --warning: #8f5a00;
+  --danger: #ad292c;
+  --success: #1c5a3c;
+  --warning: #8a5500;
   --focus: #2d63ff;
 
+  --shadow-offset: #14231a;
+
   --selection: #e7c9a2;
-  --blob-a: rgba(233, 85, 75, 0.13);
-  --blob-b: rgba(30, 92, 62, 0.16);
-  --blob-c: rgba(217, 201, 181, 0.26);
+  --blob-a: rgba(224, 87, 76, 0.14);
+  --blob-b: rgba(28, 90, 60, 0.17);
+  --blob-c: rgba(221, 205, 183, 0.28);
 }
 
 :root[data-theme="midnight"] {
   color-scheme: dark;
 
-  --bg: #11131b;
-  --bg-deep: #0b0d13;
-  --surface: #191c26;
-  --surface-soft: #232735;
-  --ink: #f2ede1;
-  --ink-soft: #c5bfb1;
-  --ink-mute: #908a7c;
-  --line: rgba(242, 237, 225, 0.16);
-  --line-strong: #f2ede1;
+  --bg: #0f1218;
+  --bg-deep: #0a0c11;
+  --surface: #171b24;
+  --surface-soft: #212633;
+  --ink: #f6efe1;
+  --ink-soft: #cec5b3;
+  --ink-mute: #97907f;
+  --line: rgba(246, 239, 225, 0.18);
+  --line-strong: #f6efe1;
 
-  --accent: #ffd84d;
-  --accent-deep: #f2bf1f;
-  --on-accent: #16150f;
-  --coral: #ff9a73;
-  --mint: #9fe3bd;
-  --lilac: #cbbaff;
-  --sky: #a8dcff;
-  --rose: #ffb8d0;
+  --accent: #ffd166;
+  --accent-deep: #f0b83a;
+  --on-accent: #15130d;
+  --coral: #ff9d8f;
+  --coral-ink: #ffa89a;
+  --coral-deep: #c94036;
+  --mint: #93e2bc;
+  --lilac: #cbbdff;
+  --sky: #a9dbee;
+  --rose: #ffb8cc;
+  --label: #7dd8c8;
+  --highlight: #ffd166;
+  --highlight-ink: #15130d;
 
   --danger: #ff7a70;
   --success: #6fd6a0;
   --warning: #ffc35e;
-  --focus: #9db4ff;
+  --focus: #a8bcff;
 
   --shadow-hard: 4px 4px 0 rgba(0, 0, 0, 0.65);
   --shadow-hard-sm: 3px 3px 0 rgba(0, 0, 0, 0.65);
+  --shadow-offset: #000000;
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03),
     0 34px 80px -50px rgba(0, 0, 0, 0.9);
   --shadow-float: 0 30px 60px -32px rgba(0, 0, 0, 0.8);
   --shadow-menu: 0 18px 44px -18px rgba(0, 0, 0, 0.8);
 
-  --selection: #ffd84d;
-  --blob-a: rgba(255, 216, 77, 0.08);
-  --blob-b: rgba(159, 227, 189, 0.07);
-  --blob-c: rgba(203, 186, 255, 0.08);
+  --selection: #ffd166;
+  --blob-a: rgba(255, 209, 102, 0.09);
+  --blob-b: rgba(147, 226, 188, 0.07);
+  --blob-c: rgba(203, 189, 255, 0.08);
   --grain-opacity: 0.045;
 }

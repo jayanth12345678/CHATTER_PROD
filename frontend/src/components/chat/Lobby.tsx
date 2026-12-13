@@ -74,7 +74,7 @@ export function Lobby({
         <h1 id="lobby-title">
           One click.
           <br />
-          One <span className="hl serif-italic">stranger</span>.
+          One <span className="hl display-accent">stranger</span>.
         </h1>
         <p>
           The queue introduces two adults, one conversation at a time. No

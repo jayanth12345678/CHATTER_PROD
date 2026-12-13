@@ -73,7 +73,7 @@ export function LegalIndexPage() {
           <h1>
             Rules, promises
             <br />
-            and <span className="hl serif-italic">no surprises</span>.
+            and <span className="hl display-accent">no surprises</span>.
           </h1>
           <p>
             Every policy below is served live from Chatter's database — not a

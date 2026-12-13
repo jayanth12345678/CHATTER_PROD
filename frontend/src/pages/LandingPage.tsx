@@ -97,7 +97,7 @@ export function LandingPage() {
           <h1>
             Meet a stranger.
             <br />
-            Stay a <span className="hl serif-italic">stranger.</span>
+            Stay a <span className="hl display-accent">stranger.</span>
           </h1>
           <p className="hero-lede">
             One anonymous conversation with one adult. No account, no photos,
@@ -256,7 +256,7 @@ export function LandingPage() {
             <h2>
               Anonymity is the point.
               <br />
-              <span className="serif-italic">Safety is the rule.</span>
+              <span className="display-accent">Safety is the rule.</span>
             </h2>
             <p>
               An anonymous room still needs a door you can lock. Chatter keeps

@@ -15,7 +15,7 @@
   margin-top: 16px;
   font-family: var(--font-display);
   font-size: clamp(2.8rem, 5.4vw, 4.5rem);
-  font-weight: 620;
+  font-weight: 730;
   line-height: 0.98;
   letter-spacing: -0.045em;
 }
@@ -166,7 +166,7 @@
   margin-top: 7px;
   font-family: var(--font-display);
   font-size: clamp(1.5rem, 2.4vw, 1.85rem);
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1.05;
   letter-spacing: -0.025em;
 }
@@ -201,7 +201,7 @@
 .legal-index-open {
   font-family: var(--font-sans) !important;
   font-size: 11px !important;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ink) !important;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--ink) 30%, transparent);
@@ -238,7 +238,7 @@
 
 .legal-index-note strong {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 /* Document layout --------------------------------------------------------- */
@@ -434,7 +434,7 @@
   margin-top: 10px;
   font-family: var(--font-display);
   font-size: clamp(2.4rem, 4.4vw, 3.4rem);
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1;
   letter-spacing: -0.04em;
 }
@@ -571,7 +571,7 @@
   margin-bottom: 10px;
   font-family: var(--font-display);
   font-size: clamp(1.35rem, 2.2vw, 1.7rem);
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1.15;
   letter-spacing: -0.02em;
 }
@@ -636,7 +636,7 @@
 
 .legal-doc-foot-copy strong {
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .legal-doc-foot-small {
@@ -693,7 +693,7 @@
   margin-top: 15px;
   font-family: var(--font-display);
   font-size: clamp(2.5rem, 4.8vw, 4rem);
-  font-weight: 620;
+  font-weight: 730;
   line-height: 1.02;
   letter-spacing: -0.04em;
 }

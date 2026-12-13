@@ -21,19 +21,19 @@ export const THEMES: ThemeOption[] = [
     id: "classic",
     label: "Paper",
     description: "Warm paper, ink borders, bright stickers.",
-    color: "#ffd84d",
+    color: "#f9f1df",
   },
   {
     id: "christmas",
     label: "Christmas",
     description: "Pine, holly red and a little snow.",
-    color: "#e63946",
+    color: "#f7efdd",
   },
   {
     id: "midnight",
     label: "Midnight",
     description: "Low light, warm text, same soft landing.",
-    color: "#7b9bff",
+    color: "#0f1218",
   },
 ];
 
